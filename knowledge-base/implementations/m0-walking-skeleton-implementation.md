@@ -41,3 +41,35 @@ build PASS · code-quality PASS (`knowledge-base/audits/m0-walking-skeleton-code
 - Unique-violation mapeada para erro tipado via cadeia de `cause` (defeito real encontrado
   e corrigido pelo teste de integração durante o TDD).
 - Worker no mesmo processo do server (ADR-2; separação é M2/M8).
+
+## Ajustes pós-review (cycle-review)
+
+Findings reais do `/review` (5 agentes) foram corrigidos — nenhum dispensado:
+
+- **HIGH (T3.3 concurrency):** adicionado teste E2E HTTP `concurrent POST same skill_id`
+  (10 POSTs concorrentes → 1 `done`, 9 `failed`, 1 linha de skill), polling paralelo robusto.
+- **Graceful drain (DoD T3.3):** adicionado `graceful-drain.contract.test.ts` (ordem
+  server→queue→pool, exit 0, idempotência, exit 1 no deadline).
+- **T2.1 schema test:** adicionado `schema.integration.test.ts` (tabelas/colunas após migrate).
+- **Atomicidade insert+enqueue (F-data-1):** se `queue.send` falhar, a operação é marcada
+  `failed` imediatamente (nunca órfã em CREATING) — coberto por teste E2E de enqueue-fail.
+- **Hardening:** `GET /v1/skills/:id` valida a saída com `SkillSchema` (dá caller à schema);
+  `operations-store` valida `state` na leitura com `OperationStateSchema` (sem cast cego);
+  comentário no schema explicando o no-FK proposital em `operations.skill_id`.
+
+### Limitação conhecida de M0 (documentada, backlog M2)
+
+Se o **processo morrer entre o INSERT da operação e o pickup do worker**, a operação fica
+em `CREATING` até o restart (o pg-boss persiste o job e o worker in-process recupera no
+restart comum). Não há reaper para operações `CREATING` cujo job expirou na retenção do
+pg-boss. Aceitável no M0; reconciliação/reaper entra em M2. Ver `knowledge-base/backlog.md`.
+
+### Decisão: barrel raiz do core (`packages/core/src/index.ts`)
+
+Mantido como **superfície pública intencional** do pacote `loopscale-skillregistry` para M1+
+(consumidores atuais usam os subpaths `/contract` e `/db`). Decisão registrada para não ser
+um órfão silencioso.
+
+## Testes (total)
+
+contract/unit: core 11 + api 7 = 18 · integração: core 1 + api 9 = 10 · **28 testes**, todos verdes.
