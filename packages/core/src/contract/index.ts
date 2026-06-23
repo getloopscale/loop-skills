@@ -36,6 +36,29 @@ export const WebhookPayloadSchema = z.object({
 });
 export type WebhookPayload = z.infer<typeof WebhookPayloadSchema>;
 
+/** Input for POST /v1/webhookEndpoints. `event_types` empty/absent = all events. */
+export const WebhookEndpointCreateSchema = z.object({
+  url: z.string().url('url must be a valid absolute URL'),
+  event_types: z.array(WebhookEventTypeSchema).optional(),
+});
+export type WebhookEndpointCreate = z.infer<typeof WebhookEndpointCreateSchema>;
+
+/** Public webhook-endpoint representation (secret is NEVER included here). */
+export const WebhookEndpointSchema = z.object({
+  id: z.string(),
+  url: z.string(),
+  active: z.boolean(),
+  event_types: z.array(WebhookEventTypeSchema).nullable(),
+  create_time: z.string(),
+});
+export type WebhookEndpoint = z.infer<typeof WebhookEndpointSchema>;
+
+/** Create response — the only time `secret` is ever returned. */
+export const WebhookEndpointCreatedSchema = WebhookEndpointSchema.extend({
+  secret: z.string(),
+});
+export type WebhookEndpointCreated = z.infer<typeof WebhookEndpointCreatedSchema>;
+
 /** Input payload for POST /v1/skills. Minimal in M0 (LoopZero-aligned fields). */
 export const SkillInputSchema = z
   .object({
