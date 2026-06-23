@@ -1,4 +1,4 @@
-import { type PayloadValidator, type SecretScanner } from 'loopscale-skillregistry';
+import { type EmbeddingProvider, type PayloadValidator, type SecretScanner } from 'loopscale-skillregistry';
 import { Hono } from 'hono';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
@@ -6,11 +6,15 @@ import type PgBoss from 'pg-boss';
 import { createDb } from './db.js';
 import { registerHealthRoutes } from './handlers/health.js';
 import { registerOperationsRoutes } from './handlers/operations.js';
+import { registerRetrieveRoutes } from './handlers/retrieve.js';
 import { registerSkillsRoutes } from './handlers/skills.js';
 import { registerWebhookEndpointRoutes } from './handlers/webhook-endpoints.js';
 import { createJsonLogger, type Logger } from './logger.js';
 import { createSecretlintScanner } from './payload/secretlint-scanner.js';
 import { createYauzlPayloadValidator } from './payload/yauzl-validator.js';
+import { selectEmbedder } from './providers/embedder-selection.js';
+import { createDispatchingRetriever } from './providers/retriever-selection.js';
+import { createPgExecutor } from './retrieve/pg-executor.js';
 import { createOperationsStore } from './store/operations-store.js';
 import { createRevisionsStore } from './store/revisions-store.js';
 import { createSkillsStore } from './store/skills-store.js';
@@ -30,6 +34,8 @@ export interface CreateAppOptions {
   readonly maxBodyBytes?: number;
   /** Injectable DNS resolver for the webhook SSRF guard (tests stub this). */
   readonly dnsResolver?: DnsResolver;
+  /** Embedder for the retrieve endpoint (defaults to env-selected). */
+  readonly embedder?: EmbeddingProvider;
 }
 
 /** Build the Hono app with injected dependencies (DIP, ADR-3). */
@@ -60,6 +66,13 @@ export function createApp(opts: CreateAppOptions): Hono {
     endpointsStore: createWebhookEndpointsStore(db),
     logger,
     ...(opts.dnsResolver !== undefined ? { dnsResolver: opts.dnsResolver } : {}),
+  });
+  registerRetrieveRoutes(app, {
+    retriever: createDispatchingRetriever({
+      executor: createPgExecutor(opts.pool),
+      embedder: opts.embedder ?? selectEmbedder(),
+    }),
+    logger,
   });
 
   return app;
