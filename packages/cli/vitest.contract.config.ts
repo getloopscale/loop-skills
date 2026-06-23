@@ -12,7 +12,6 @@ export default defineConfig({
       'loopscale-skillregistry/db': `${coreSrc}/infrastructure/db/schema.ts`,
       'loopscale-skillregistry': `${coreSrc}/index.ts`,
       'loopscale-skillregistry-api/validators': `${apiSrc}/validators.ts`,
-      'loopscale-skillregistry-api/app': `${apiSrc}/server/app.ts`,
     },
   },
   test: {
