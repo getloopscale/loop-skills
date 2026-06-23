@@ -8,7 +8,7 @@ export interface LoopSkillsConfig {
   readonly auth?: string;
 }
 
-export const CONFIG_FILE = '.loopscaleskillrc';
+const CONFIG_FILE = '.loopscaleskillrc';
 
 export function configPath(cwd: string = process.cwd()): string {
   return join(cwd, CONFIG_FILE);
