@@ -5,9 +5,12 @@ import { pathToFileURL } from 'node:url';
 import { type SkillValidationDeps } from 'loopscale-skillregistry';
 import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skillregistry-api/validators';
 
-import { CliUsageError, HELP_TEXT, parseCliArgs } from './args.js';
+import { CliUsageError, HELP_TEXT, parseCliArgs, resolveArgs } from './args.js';
+import { runInit } from './commands/init.js';
 import { runPublish } from './commands/publish.js';
+import { runRead } from './commands/read.js';
 import { runValidate } from './commands/validate.js';
+import { loadConfig } from './config.js';
 
 /** Build the shared validation deps with the SAME adapters the server uses. */
 function realValidation(): SkillValidationDeps {
@@ -30,14 +33,34 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stdout.write(`${line}\n`);
   };
 
-  switch (parsed.command) {
+  // Merge local .loopscaleskillrc so registry/auth need not be repeated (flags still win).
+  const args = resolveArgs(parsed, loadConfig());
+
+  switch (args.command) {
     case 'help':
       out(HELP_TEXT);
       return 0;
+    case 'init':
+      return runInit(args, { out });
     case 'validate':
-      return runValidate(parsed.path, { validation: realValidation(), out });
+      return runValidate(args.path, { validation: realValidation(), out });
     case 'publish':
-      return runPublish(parsed, { validation: realValidation(), out, fetch: globalThis.fetch });
+      return runPublish(args, { validation: realValidation(), out, fetch: globalThis.fetch });
+    case 'get':
+    case 'list':
+    case 'status':
+    case 'revisions': {
+      if (args.registry === undefined || args.registry.length === 0) {
+        out('no registry configured — pass --registry <url> or run `loopskills init`');
+        return 2;
+      }
+      return runRead(args, {
+        out,
+        fetch: globalThis.fetch,
+        registry: args.registry,
+        ...(args.auth !== undefined ? { auth: args.auth } : {}),
+      });
+    }
   }
 }
 
