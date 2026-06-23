@@ -9,8 +9,13 @@ ao [Semantic Versioning](https://semver.org/).
 
 ### Added
 - M5: orquestrador único `validateSkillPayload` no `core` — os 4 checks de skill (zip-safety →
-  frontmatter LoopZero → secret scan) em uma fonte de verdade compartilhada pelo servidor e (em
-  breve) pela CLI; resultado estruturado por regra (DRY — sem divergência) (#8)
+  frontmatter LoopZero → secret scan) em uma fonte de verdade compartilhada pelo servidor e pela
+  CLI; resultado estruturado por regra (DRY — sem divergência) (#8)
+- M5: CLI de dev `loopskills` (`loopscale-skillregistry-cli`) — `validate <path>` valida a skill
+  localmente com os MESMOS checks do servidor (mesmos adapters yauzl/secretlint via subpath leve) e
+  imprime erros por regra; `publish <path> --registry <url> --skill-id <id>` valida → empacota (yazl)
+  → publica reusando a API Create/Update (POST novo / PATCH existente). Args via `node:util parseArgs`
+  (sem dep de arg-parser); exit codes scriptáveis (#8)
 
 ### Changed
 - M5: a fronteira do servidor (`POST`/`PATCH /v1/skills`) passa a delegar a validação ao
