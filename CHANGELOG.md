@@ -8,6 +8,20 @@ ao [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.2.0] - 2026-06-23
+
+### Added
 - M1: parser de frontmatter `SKILL.md` compatível com o LoopZero (lib `yaml`/eemeli; campos
   obrigatórios name+description; limites AgentSkills; preserva campos desconhecidos) (#4)
 - M1: validação rígida de payload zip via `yauzl` (limites, path traversal, symlink, ratio,
@@ -20,19 +34,18 @@ ao [Semantic Versioning](https://semver.org/).
   (updateMask; nova revisão quando há payload), `DELETE /v1/skills/{id}` + reserva de skillId
   com janela configurável (`LOOPSKILLS_ID_RESERVATION_HOURS`), `GET .../revisions[/{id}]` (#4)
 
+
 ### Changed
 - M1: parser YAML do frontmatter usa `yaml` (eemeli, ISC) em vez de `gray-matter` — este fixa
   `js-yaml` 3.x, afetado pela CVE GHSA-h67p-54hq-rp68 (DoS quadrático), sem upgrade seguro (#4)
 
-### Deprecated
-
-### Removed
 
 ### Fixed
 - M1: um `skillId` deletado pode ser recriado após a janela de reserva expirar (o tombstone
   expirado é purgado atomicamente no create) — corrige bug encontrado no `/review` que tornava
   ids permanentemente irreutilizáveis (#4)
 - M1: índice em `skill_revisions(skill_id, create_time desc)` evita seq-scan no list de revisões (#4)
+
 
 ### Security
 - M1: `POST`/`PATCH /v1/skills` rejeita corpo acima do limite com `413` (guarda de DoS de
