@@ -1,52 +1,198 @@
-import { type Skill } from 'loopscale-skillregistry/contract';
-import { skills } from 'loopscale-skillregistry/db';
-import { eq } from 'drizzle-orm';
+import { createId } from '@paralleldrive/cuid2';
+import { skillRevisions, skills } from 'loopscale-skillregistry/db';
+import { and, asc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
 import { isUniqueViolation, SkillAlreadyExistsError } from '../persistence/pg-errors.js';
 
-export interface NewSkill {
+/** Public skill view (excludes soft-deleted skills). */
+export interface SkillView {
+  readonly skill_id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly state: string;
+  readonly latest_revision_id: string | null;
+  readonly create_time: string;
+  readonly update_time: string;
+}
+
+export interface NewSkillRevision {
   readonly skillId: string;
   readonly name: string;
   readonly description: string;
+  readonly payload: Buffer;
+  readonly contentHash: string;
+  readonly frontmatter: Record<string, unknown>;
+}
+
+export interface RevisionPayload {
+  readonly payload: Buffer;
+  readonly contentHash: string;
+  readonly frontmatter: Record<string, unknown>;
+}
+
+export interface ListPage {
+  readonly skills: SkillView[];
+  readonly nextPageToken: string | null;
 }
 
 export interface SkillsStore {
-  /** Insert a skill. Throws SkillAlreadyExistsError on a duplicate skillId. */
-  create(input: NewSkill): Promise<void>;
-  /** Fetch a skill by id, or undefined if absent. */
-  getById(skillId: string): Promise<Skill | undefined>;
+  /** Atomic create: insert the skill + its first revision; set latest pointer. */
+  createWithRevision(input: NewSkillRevision): Promise<void>;
+  /** Append a new immutable revision and move the latest pointer (atomic). */
+  addRevision(skillId: string, rev: RevisionPayload): Promise<string>;
+  /** Update mutable metadata fields (updateMask). */
+  updateMetadata(skillId: string, fields: { name?: string; description?: string }): Promise<void>;
+  /** Fetch a live (non-deleted) skill view, or undefined. */
+  getView(skillId: string): Promise<SkillView | undefined>;
+  /** Keyset-paginated list of live skills (ordered by skill_id). */
+  listPaginated(pageSize: number, pageToken: string | null): Promise<ListPage>;
+  /** Soft-delete: mark DELETED + reserved_until. Returns whether it existed. */
+  softDelete(skillId: string, reservedUntil: Date): Promise<boolean>;
+  /** True when the id currently has a non-expired post-delete reservation. */
+  isReserved(skillId: string): Promise<boolean>;
 }
+
+function toView(row: {
+  skillId: string;
+  name: string;
+  description: string;
+  state: string;
+  latestRevisionId: string | null;
+  createTime: Date;
+  updateTime: Date;
+}): SkillView {
+  return {
+    skill_id: row.skillId,
+    name: row.name,
+    description: row.description,
+    state: row.state,
+    latest_revision_id: row.latestRevisionId,
+    create_time: row.createTime.toISOString(),
+    update_time: row.updateTime.toISOString(),
+  };
+}
+
+const liveColumns = {
+  skillId: skills.skillId,
+  name: skills.name,
+  description: skills.description,
+  state: skills.state,
+  latestRevisionId: skills.latestRevisionId,
+  createTime: skills.createTime,
+  updateTime: skills.updateTime,
+};
 
 export function createSkillsStore(db: Db): SkillsStore {
   return {
-    async create(input) {
-      try {
-        await db.insert(skills).values({
-          skillId: input.skillId,
-          name: input.name,
-          description: input.description,
-        });
-      } catch (err) {
-        if (isUniqueViolation(err)) {
-          throw new SkillAlreadyExistsError(input.skillId);
+    async createWithRevision(input) {
+      const revisionId = `rev_${createId()}`;
+      await db.transaction(async (tx) => {
+        try {
+          await tx.insert(skills).values({
+            skillId: input.skillId,
+            name: input.name,
+            description: input.description,
+            state: 'ACTIVE',
+            latestRevisionId: revisionId,
+          });
+        } catch (err) {
+          if (isUniqueViolation(err)) {
+            throw new SkillAlreadyExistsError(input.skillId);
+          }
+          throw err;
         }
-        throw err;
-      }
+        await tx.insert(skillRevisions).values({
+          revisionId,
+          skillId: input.skillId,
+          payload: input.payload,
+          contentHash: input.contentHash,
+          frontmatter: input.frontmatter,
+        });
+      });
     },
 
-    async getById(skillId) {
-      const rows = await db.select().from(skills).where(eq(skills.skillId, skillId)).limit(1);
-      const row = rows[0];
-      if (row === undefined) {
-        return undefined;
+    async addRevision(skillId, rev) {
+      const revisionId = `rev_${createId()}`;
+      await db.transaction(async (tx) => {
+        await tx.insert(skillRevisions).values({
+          revisionId,
+          skillId,
+          payload: rev.payload,
+          contentHash: rev.contentHash,
+          frontmatter: rev.frontmatter,
+        });
+        await tx
+          .update(skills)
+          .set({ latestRevisionId: revisionId, updateTime: new Date() })
+          .where(eq(skills.skillId, skillId));
+      });
+      return revisionId;
+    },
+
+    async updateMetadata(skillId, fields) {
+      const patch: Record<string, unknown> = { updateTime: new Date() };
+      if (fields.name !== undefined) {
+        patch['name'] = fields.name;
       }
+      if (fields.description !== undefined) {
+        patch['description'] = fields.description;
+      }
+      await db.update(skills).set(patch).where(eq(skills.skillId, skillId));
+    },
+
+    async getView(skillId) {
+      const rows = await db
+        .select(liveColumns)
+        .from(skills)
+        .where(and(eq(skills.skillId, skillId), isNull(skills.deletedAt)))
+        .limit(1);
+      const row = rows[0];
+      return row === undefined ? undefined : toView(row);
+    },
+
+    async listPaginated(pageSize, pageToken) {
+      const where =
+        pageToken === null
+          ? isNull(skills.deletedAt)
+          : and(isNull(skills.deletedAt), gt(skills.skillId, pageToken));
+      const rows = await db
+        .select(liveColumns)
+        .from(skills)
+        .where(where)
+        .orderBy(asc(skills.skillId))
+        .limit(pageSize + 1);
+
+      const hasMore = rows.length > pageSize;
+      const page = hasMore ? rows.slice(0, pageSize) : rows;
       return {
-        skill_id: row.skillId,
-        name: row.name,
-        description: row.description,
-        state: row.state,
+        skills: page.map(toView),
+        nextPageToken: hasMore ? (page[page.length - 1]?.skillId ?? null) : null,
       };
+    },
+
+    async softDelete(skillId, reservedUntil) {
+      const result = await db
+        .update(skills)
+        .set({ state: 'DELETED', deletedAt: new Date(), reservedUntil, updateTime: new Date() })
+        .where(and(eq(skills.skillId, skillId), isNull(skills.deletedAt)))
+        .returning({ skillId: skills.skillId });
+      return result.length > 0;
+    },
+
+    async isReserved(skillId) {
+      const rows = await db
+        .select({ skillId: skills.skillId })
+        .from(skills)
+        .where(
+          and(
+            eq(skills.skillId, skillId),
+            isNotNull(skills.reservedUntil),
+            gt(skills.reservedUntil, sql`now()`),
+          ),
+        )
+        .limit(1);
+      return rows.length > 0;
     },
   };
 }
