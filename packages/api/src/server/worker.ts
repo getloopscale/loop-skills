@@ -1,26 +1,85 @@
+import { NonRetriableOperationError, type WebhookEventType } from 'loopscale-skillregistry';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from './logger.js';
+import { SkillAlreadyExistsError } from './persistence/pg-errors.js';
 import {
   type CreateSkillJobData,
+  type DeleteSkillJobData,
   JOB_NAMES,
+  MAX_SKILL_RETRY,
   type UpdateSkillJobData,
 } from './queue/queue.js';
 import { type OperationsStore } from './store/operations-store.js';
 import { type SkillsStore } from './store/skills-store.js';
 
+/** Hook fired when an operation reaches a terminal state (wired to webhooks in T4.3). */
+export type OnOperationTerminal = (args: {
+  readonly operationId: string;
+  readonly skillId: string;
+  readonly eventType: WebhookEventType;
+  readonly state: 'ACTIVE' | 'FAILED';
+}) => Promise<void>;
+
 export interface WorkerDeps {
   readonly skillsStore: SkillsStore;
   readonly operationsStore: OperationsStore;
   readonly logger: Logger;
+  readonly onTerminal?: OnOperationTerminal;
 }
 
-/** create_skill: persist the skill + its first revision; mark the operation done. */
+function isBusinessRule(err: unknown): boolean {
+  return err instanceof SkillAlreadyExistsError || err instanceof NonRetriableOperationError;
+}
+
+/**
+ * Run one operation job with the M2 lifecycle: idempotent no-op if already
+ * terminal; ACTIVE on success; FAILED (no retry) on a business-rule violation or
+ * on the last exhausted attempt; re-throw a transient error so pg-boss retries.
+ */
+async function runOperationJob(
+  deps: WorkerDeps,
+  jobName: string,
+  operationId: string,
+  skillId: string,
+  eventType: WebhookEventType,
+  retryCount: number,
+  action: () => Promise<void>,
+): Promise<void> {
+  const op = await deps.operationsStore.get(operationId);
+  if (op === undefined) {
+    return; // operation row gone — nothing to do
+  }
+  if (op.state === 'ACTIVE' || op.state === 'FAILED') {
+    return; // idempotent no-op — already terminal (safe under retry)
+  }
+
+  try {
+    await action();
+    await deps.operationsStore.updateState(operationId, 'ACTIVE');
+    deps.logger.info({ operation_id: operationId, skill_id: skillId, state: 'ACTIVE', job: jobName }, `${jobName} done`);
+    await deps.onTerminal?.({ operationId, skillId, eventType, state: 'ACTIVE' });
+  } catch (err) {
+    const lastAttempt = retryCount >= MAX_SKILL_RETRY;
+    if (isBusinessRule(err) || lastAttempt) {
+      const message = err instanceof Error ? err.message : String(err);
+      await deps.operationsStore.updateState(operationId, 'FAILED', message);
+      deps.logger.error(
+        { operation_id: operationId, skill_id: skillId, state: 'FAILED', error: message, job: jobName },
+        `${jobName} failed`,
+      );
+      await deps.onTerminal?.({ operationId, skillId, eventType, state: 'FAILED' });
+      return; // no (further) retry
+    }
+    throw err; // transient — pg-boss retries with backoff
+  }
+}
+
 export function createCreateSkillHandler(
   deps: WorkerDeps,
-): (data: CreateSkillJobData) => Promise<void> {
-  return async (data) => {
-    try {
+): (data: CreateSkillJobData, retryCount: number) => Promise<void> {
+  return (data, retryCount) =>
+    runOperationJob(deps, JOB_NAMES.CREATE_SKILL, data.operation_id, data.skill_id, 'skill.created', retryCount, async () => {
       await deps.skillsStore.createWithRevision({
         skillId: data.skill_id,
         name: data.name,
@@ -29,29 +88,14 @@ export function createCreateSkillHandler(
         contentHash: data.content_hash,
         frontmatter: data.frontmatter,
       });
-      await deps.operationsStore.updateState(data.operation_id, 'done');
-      deps.logger.info(
-        { operation_id: data.operation_id, skill_id: data.skill_id, state: 'done', type: 'create' },
-        'create_skill done',
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await deps.operationsStore.updateState(data.operation_id, 'failed', message);
-      deps.logger.error(
-        { operation_id: data.operation_id, skill_id: data.skill_id, state: 'failed', error: message },
-        'create_skill failed',
-      );
-      throw err;
-    }
-  };
+    });
 }
 
-/** update_skill: apply the updateMask — metadata fields and/or a new revision. */
 export function createUpdateSkillHandler(
   deps: WorkerDeps,
-): (data: UpdateSkillJobData) => Promise<void> {
-  return async (data) => {
-    try {
+): (data: UpdateSkillJobData, retryCount: number) => Promise<void> {
+  return (data, retryCount) =>
+    runOperationJob(deps, JOB_NAMES.UPDATE_SKILL, data.operation_id, data.skill_id, 'skill.updated', retryCount, async () => {
       const meta: { name?: string; description?: string } = {};
       if (data.mask.includes('displayName') && data.name !== undefined) {
         meta.name = data.name;
@@ -74,46 +118,56 @@ export function createUpdateSkillHandler(
           frontmatter: data.frontmatter,
         });
       }
-      await deps.operationsStore.updateState(data.operation_id, 'done');
-      deps.logger.info(
-        { operation_id: data.operation_id, skill_id: data.skill_id, state: 'done', type: 'update' },
-        'update_skill done',
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await deps.operationsStore.updateState(data.operation_id, 'failed', message);
-      deps.logger.error(
-        { operation_id: data.operation_id, skill_id: data.skill_id, state: 'failed', error: message },
-        'update_skill failed',
-      );
-      throw err;
-    }
-  };
+    });
+}
+
+export function createDeleteSkillHandler(
+  deps: WorkerDeps,
+): (data: DeleteSkillJobData, retryCount: number) => Promise<void> {
+  return (data, retryCount) =>
+    runOperationJob(deps, JOB_NAMES.DELETE_SKILL, data.operation_id, data.skill_id, 'skill.deleted', retryCount, async () => {
+      // Idempotent: softDelete returning false (already deleted) is success.
+      await deps.skillsStore.softDelete(data.skill_id, new Date(data.reserved_until));
+    });
 }
 
 export interface RegisterWorkerDeps {
   readonly queue: PgBoss;
-  readonly createHandler: (data: CreateSkillJobData) => Promise<void>;
-  readonly updateHandler: (data: UpdateSkillJobData) => Promise<void>;
+  readonly createHandler: (data: CreateSkillJobData, retryCount: number) => Promise<void>;
+  readonly updateHandler: (data: UpdateSkillJobData, retryCount: number) => Promise<void>;
+  readonly deleteHandler: (data: DeleteSkillJobData, retryCount: number) => Promise<void>;
 }
 
-/** Register the create_skill + update_skill consumers (pg-boss v10 batch arrays). */
+function retryCountOf(job: { retryCount?: number }): number {
+  return job.retryCount ?? 0;
+}
+
+/** Register the create/update/delete consumers (pg-boss v10 batch arrays). */
 export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
   await deps.queue.work<CreateSkillJobData>(
     JOB_NAMES.CREATE_SKILL,
-    { pollingIntervalSeconds: 1, includeMetadata: false },
+    { pollingIntervalSeconds: 1, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
-        await deps.createHandler(job.data);
+        await deps.createHandler(job.data, retryCountOf(job));
       }
     },
   );
   await deps.queue.work<UpdateSkillJobData>(
     JOB_NAMES.UPDATE_SKILL,
-    { pollingIntervalSeconds: 1, includeMetadata: false },
+    { pollingIntervalSeconds: 1, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
-        await deps.updateHandler(job.data);
+        await deps.updateHandler(job.data, retryCountOf(job));
+      }
+    },
+  );
+  await deps.queue.work<DeleteSkillJobData>(
+    JOB_NAMES.DELETE_SKILL,
+    { pollingIntervalSeconds: 1, includeMetadata: true },
+    async (jobs) => {
+      for (const job of jobs) {
+        await deps.deleteHandler(job.data, retryCountOf(job));
       }
     },
   );
