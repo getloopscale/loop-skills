@@ -1,5 +1,5 @@
-import { type Operation, type OperationState, OperationStateSchema } from 'loopscale-skillregistry/contract';
-import { operations } from 'loopscale-skillregistry/db';
+import { type Operation, type OperationState, OperationStateSchema } from 'loopskills/contract';
+import { operations } from 'loopskills/db';
 import { eq } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

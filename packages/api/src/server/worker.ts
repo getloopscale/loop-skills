@@ -1,4 +1,4 @@
-import { NonRetriableOperationError, type WebhookEventType } from 'loopscale-skillregistry';
+import { NonRetriableOperationError, type WebhookEventType } from 'loopskills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from './logger.js';

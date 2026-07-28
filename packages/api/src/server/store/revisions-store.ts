@@ -1,4 +1,4 @@
-import { skillRevisions } from 'loopscale-skillregistry/db';
+import { skillRevisions } from 'loopskills/db';
 import { desc, eq } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

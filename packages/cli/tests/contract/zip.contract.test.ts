@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createYauzlPayloadValidator } from 'loopscale-skillregistry-api/validators';
+import { createYauzlPayloadValidator } from 'loopskills-api/validators';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import yazl from 'yazl';
 

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { createId } from '@paralleldrive/cuid2';
-import { WebhookEndpointCreateSchema } from 'loopscale-skillregistry/contract';
+import { WebhookEndpointCreateSchema } from 'loopskills/contract';
 import { type Hono } from 'hono';
 
 import { type Logger } from '../logger.js';

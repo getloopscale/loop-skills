@@ -2,7 +2,7 @@ import {
   type WebhookSendRequest,
   type WebhookSendResponse,
   type WebhookSender,
-} from 'loopscale-skillregistry';
+} from 'loopskills';
 import { type Hono } from 'hono';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';

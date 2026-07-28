@@ -6,7 +6,7 @@ import {
   PayloadValidationError,
   type PayloadValidator,
   type ValidatedPayload,
-} from 'loopscale-skillregistry';
+} from 'loopskills';
 import yauzl, { type Entry } from 'yauzl';
 
 import { checkEntry, newGuardState } from './zip-guards.js';

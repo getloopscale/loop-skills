@@ -1,6 +1,6 @@
-# CLAUDE.md — loopscale-skillregistry
+# CLAUDE.md — loopskills
 
-The **loopscale-skillregistry** module of the LoopScale platform.
+The **loopskills** module of the LoopScale platform.
 
 > This file currently carries the platform-integration pointer below; add project-specific
 > rules/contract above this line as the module matures.

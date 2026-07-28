@@ -1,5 +1,5 @@
-import { type WebhookEndpoint, type WebhookEventType } from 'loopscale-skillregistry/contract';
-import { type WebhookDeliveryRow, webhookDeliveries, webhookEndpoints } from 'loopscale-skillregistry/db';
+import { type WebhookEndpoint, type WebhookEventType } from 'loopskills/contract';
+import { type WebhookDeliveryRow, webhookDeliveries, webhookEndpoints } from 'loopskills/db';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

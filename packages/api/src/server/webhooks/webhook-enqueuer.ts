@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { type WebhookPayload } from 'loopscale-skillregistry/contract';
+import { type WebhookPayload } from 'loopskills/contract';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';

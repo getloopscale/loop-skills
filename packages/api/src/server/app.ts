@@ -1,4 +1,4 @@
-import { type EmbeddingProvider, type PayloadValidator, type SecretScanner } from 'loopscale-skillregistry';
+import { type EmbeddingProvider, type PayloadValidator, type SecretScanner } from 'loopskills';
 import { Hono } from 'hono';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';

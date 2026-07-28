@@ -7,9 +7,9 @@ const coreSrc = fileURLToPath(new URL('../core/src', import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
-      'loopscale-skillregistry/contract': `${coreSrc}/contract/index.ts`,
-      'loopscale-skillregistry/db': `${coreSrc}/infrastructure/db/schema.ts`,
-      'loopscale-skillregistry': `${coreSrc}/index.ts`,
+      'loopskills/contract': `${coreSrc}/contract/index.ts`,
+      'loopskills/db': `${coreSrc}/infrastructure/db/schema.ts`,
+      'loopskills': `${coreSrc}/index.ts`,
     },
   },
   test: {
