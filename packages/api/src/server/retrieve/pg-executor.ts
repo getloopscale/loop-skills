@@ -1,4 +1,4 @@
-import { type QueryExecutor } from 'loopscale-skillregistry';
+import { type QueryExecutor } from 'loopskills';
 import { type Pool } from 'pg';
 
 /** Wrap a pg Pool as the core `QueryExecutor` port (DIP boundary). */

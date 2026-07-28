@@ -1,5 +1,5 @@
 {
-  "name": "loopscale-skillregistry-cli",
+  "name": "loopskills-cli",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "loopscale-skillregistry": "workspace:*",
-    "loopscale-skillregistry-api": "workspace:*",
+    "loopskills": "workspace:*",
+    "loopskills-api": "workspace:*",
     "yazl": "^3.3.1"
   },
   "devDependencies": {

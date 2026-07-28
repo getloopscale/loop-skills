@@ -1,4 +1,4 @@
-import { validateSkillPayload } from 'loopscale-skillregistry';
+import { validateSkillPayload } from 'loopskills';
 import { describe, expect, it } from 'vitest';
 import yazl from 'yazl';
 

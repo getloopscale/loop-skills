@@ -1,4 +1,4 @@
-import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skillregistry-api/validators';
+import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills-api/validators';
 import { describe, expect, it, vi } from 'vitest';
 import yazl from 'yazl';
 

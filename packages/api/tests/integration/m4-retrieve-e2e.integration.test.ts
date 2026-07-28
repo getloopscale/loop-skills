@@ -1,4 +1,4 @@
-import { createStubEmbedder } from 'loopscale-skillregistry';
+import { createStubEmbedder } from 'loopskills';
 import { type Hono } from 'hono';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';

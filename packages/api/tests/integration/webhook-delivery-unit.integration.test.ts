@@ -1,4 +1,4 @@
-import { type WebhookSendResponse, type WebhookSender } from 'loopscale-skillregistry';
+import { type WebhookSendResponse, type WebhookSender } from 'loopskills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';

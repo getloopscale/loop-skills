@@ -2,7 +2,7 @@ import {
   createOpenAIEmbedder,
   createStubEmbedder,
   type EmbeddingProvider,
-} from 'loopscale-skillregistry';
+} from 'loopskills';
 
 export interface SelectEmbedderOptions {
   /** Explicit injection (test seam / advanced reuse) — wins over env. */

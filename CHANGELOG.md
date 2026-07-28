@@ -10,6 +10,7 @@ ao [Semantic Versioning](https://semver.org/).
 ### Added
 
 ### Changed
+- Projeto renomeado de `loopscale-skillregistry` para `loopskills`: repositório GitHub agora é `getloopscale/loop-skills` e os pacotes do monorepo passam de `loopscale-skillregistry*` para `loopskills*` (`loopskills`, `loopskills-api`, `loopskills-cli`). A URL antiga do repositório continua redirecionando, mas atualize seus remotes. O binário do CLI (`loopskills`) e as variáveis de ambiente (`LOOPSKILLS_*`) não mudam.
 
 ### Deprecated
 
