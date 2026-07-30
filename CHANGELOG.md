@@ -8,8 +8,10 @@ ao [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Roadmap estendido com a **fase 2 — paridade com o LoopScale Architecture Standard (M10–M17)**: CI/CD e prontidão OSS, isolamento por workspace, autenticação (API keys + OIDC), RBAC e membros, visibilidade com catálogo público curado, servidor MCP, SDK de agente, e hardening com observabilidade. A referência normativa é o código do `loopmem`, cujo `docs/ARCHITECTURE.md` se declara padrão obrigatório de todo repo do ecossistema. Decisões em `knowledge-base/grills/loopmem-parity-roadmap-grill.md`.
 
 ### Changed
+- **M6 (RBAC granular) e M8 (hardening + observabilidade) foram marcados `SUPERSEDED`** — entregues por M13 e M17 respectivamente, que adotam o modelo do `loopmem` em vez de implementação própria. Os milestones seguem no documento como histórico da intenção original; não trabalhe neles.
 - Projeto renomeado de `loopscale-skillregistry` para `loopskills`: repositório GitHub agora é `getloopscale/loop-skills` e os pacotes do monorepo passam de `loopscale-skillregistry*` para `loopskills*` (`loopskills`, `loopskills-api`, `loopskills-cli`). A URL antiga do repositório continua redirecionando, mas atualize seus remotes. O binário do CLI (`loopskills`) e as variáveis de ambiente (`LOOPSKILLS_*`) não mudam.
 
 ### Deprecated
