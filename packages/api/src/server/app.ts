@@ -1,5 +1,11 @@
-import { type EmbeddingProvider, type PayloadValidator, type SecretScanner } from 'loopskills';
-import { Hono } from 'hono';
+import {
+  DEFAULT_PRINCIPAL,
+  type EmbeddingProvider,
+  type PayloadValidator,
+  type Principal,
+  type SecretScanner,
+} from 'loopskills';
+import { Hono, type Context } from 'hono';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
 
@@ -12,6 +18,7 @@ import { registerWebhookEndpointRoutes } from './handlers/webhook-endpoints.js';
 import { createJsonLogger, type Logger } from './logger.js';
 import { createSecretlintScanner } from './payload/secretlint-scanner.js';
 import { createYauzlPayloadValidator } from './payload/yauzl-validator.js';
+import { type AppEnv } from './principal-context.js';
 import { selectEmbedder } from './providers/embedder-selection.js';
 import { createDispatchingRetriever } from './providers/retriever-selection.js';
 import { createPgExecutor } from './retrieve/pg-executor.js';
@@ -36,24 +43,46 @@ export interface CreateAppOptions {
   readonly dnsResolver?: DnsResolver;
   /** Embedder for the retrieve endpoint (defaults to env-selected). */
   readonly embedder?: EmbeddingProvider;
+  /**
+   * Resolve QUEM esta chamando — o inquilino e suas capacidades (M11).
+   *
+   * PORTA, e nao cabecalho, DE PROPOSITO (ADR-M11-2). Aceitar um `x-workspace-id` tornaria o
+   * isolamento falsificavel por qualquer cliente: bastaria trocar o cabecalho para ler o
+   * catalogo alheio. Enquanto a autenticacao real nao existe (M12), o default resolve para
+   * o workspace `default` — a ponte legada, que mantem a instalacao single-tenant intacta.
+   *
+   * Os testes injetam resolvers distintos para provar isolamento SEM abrir essa porta.
+   */
+  readonly principalResolver?: (c: Context<AppEnv>) => Principal;
 }
 
 /** Build the Hono app with injected dependencies (DIP, ADR-3). */
-export function createApp(opts: CreateAppOptions): Hono {
+export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   const db = createDb(opts.pool);
   const logger = opts.logger ?? createJsonLogger();
 
-  const app = new Hono();
+  const app = new Hono<AppEnv>();
   app.onError((err, c) => {
     logger.error({ err: err instanceof Error ? err.message : String(err) }, 'unhandled error');
     return c.json({ error: 'internal_error' }, 500);
   });
 
+  // O Principal e resolvido UMA vez por requisicao e carregado no contexto; os stores sao
+  // construidos JA ESCOPADOS a ele. Nenhum handler recebe um store global.
+  const resolvePrincipal = opts.principalResolver ?? ((): Principal => DEFAULT_PRINCIPAL);
+  app.use('*', async (c, next) => {
+    // O middleware `*` do Hono entrega um Context com path genérico; o resolver declara o
+    // Context tipado do app. São o mesmo objeto em runtime — o estreitamento explícito evita
+    // que a diferença de assinatura vire `any` implícito.
+    c.set('principal', resolvePrincipal(c as unknown as Context<AppEnv>));
+    await next();
+  });
+
   registerHealthRoutes(app);
   registerSkillsRoutes(app, {
-    skillsStore: createSkillsStore(db),
-    revisionsStore: createRevisionsStore(db),
-    operationsStore: createOperationsStore(db),
+    skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
+    revisionsStoreFor: (ws: string) => createRevisionsStore(db, ws),
+    operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
     queue: opts.queue,
     payloadValidator: opts.payloadValidator ?? createYauzlPayloadValidator(),
     secretScanner: opts.secretScanner ?? createSecretlintScanner(),
@@ -61,9 +90,9 @@ export function createApp(opts: CreateAppOptions): Hono {
     reservationHours: opts.reservationHours ?? envReservationHours(),
     maxBodyBytes: opts.maxBodyBytes ?? envMaxBodyBytes(),
   });
-  registerOperationsRoutes(app, { operationsStore: createOperationsStore(db) });
+  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(db, ws) });
   registerWebhookEndpointRoutes(app, {
-    endpointsStore: createWebhookEndpointsStore(db),
+    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(db, ws),
     logger,
     ...(opts.dnsResolver !== undefined ? { dnsResolver: opts.dnsResolver } : {}),
   });
