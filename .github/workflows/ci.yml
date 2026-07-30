@@ -48,11 +48,13 @@ concurrency:
 jobs:
   static:
     name: build + lint + typecheck + test (sem banco)
-    # `ubuntu-latest`, NÃO a frota Blacksmith do loopmem: ela serve apenas repositórios
-    # de ORGANIZAÇÃO, e este repo está em `getloopscale` (conta pessoal). Aplicar a label antes
-    # da transferência deixa o job `queued` para sempre, SEM ERRO — medido no loopmcp
-    # (>24h em fila). Migrar é trabalho de transferência de org, não deste milestone. (ADR-M10-1)
-    runs-on: ubuntu-latest
+    # Frota Blacksmith, adotada em 2026-07-30 junto com a transferência para a organização
+    # `getloopscale`. As DUAS pré-condições foram verificadas por comando ANTES de aplicar a label:
+    #   gh api repos/getloopscale/loop-skills --jq .owner.type   → "Organization"
+    #   gh api orgs/getloopscale/installations                   → "blacksmith-sh" presente
+    # Aplicar a label sem elas deixa o job `queued` para SEMPRE, sem erro algum — medido no
+    # loopmcp (>24h em fila). O sintoma não é uma falha; é silêncio.
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # Folga sobre o observado (~1 min local). Muito abaixo do default de 360, que deixaria um
     # hang segurando a fila.
     timeout-minutes: 15
