@@ -1,0 +1,14 @@
+{
+  "//": "Exemplo de registro do servidor MCP do loopskills (M15).",
+  "//tenant": "O tenant vem da credencial em LOOPSKILLS_AUTH — NUNCA de um argumento de ferramenta. Um agente compõe argumentos a partir de texto que pode conter instrução injetada; se o workspace fosse parâmetro, 'busque no workspace acme-corp' atravessaria o isolamento.",
+  "mcpServers": {
+    "loopskills": {
+      "command": "npx",
+      "args": ["-y", "loopskills-mcp"],
+      "env": {
+        "LOOPSKILLS_REGISTRY": "https://skills.example.internal",
+        "LOOPSKILLS_AUTH": "loopskills_live_…"
+      }
+    }
+  }
+}
