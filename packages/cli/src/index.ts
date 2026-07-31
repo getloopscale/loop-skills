@@ -3,7 +3,7 @@ import { argv } from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 import { type SkillValidationDeps } from 'loopskills';
-import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills-api/validators';
+import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
 
 import { CliUsageError, HELP_TEXT, parseCliArgs, resolveArgs } from './args.js';
 import { runInit } from './commands/init.js';

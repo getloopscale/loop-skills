@@ -2,8 +2,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
 import { startTestRegistry, type TestRegistry } from 'loopskills-api/testkit';
-import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills-api/validators';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { runPublish } from '../../src/commands/publish.js';
