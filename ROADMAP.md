@@ -514,11 +514,11 @@ M11–M17 constroem uma plataforma que o consumidor não alcança.
 
 **Definition of done:**
 
-- [ ] `loopskills install <skill-id>` baixa a revisão do registry e materializa a pasta em `.claude/skills/<name>/`, project-local por padrão e global com `--global` — o **mesmo layout** que os agentes já leem, e o mesmo do `openskills` (`src/utils/dirs.ts`).
-- [ ] O zip é verificado contra o `content_hash` **antes** de tocar o disco; hash divergente aborta sem escrever nada e sem deixar pasta parcial.
-- [ ] Metadado de proveniência gravado na pasta (registry, `skill_id`, `revision_id`, data), de modo que `install` seja idempotente e `update` saiba de onde veio.
-- [ ] `loopskills-cli` publicado no npm — hoje é `private: true`, sem `files` nem `publishConfig` — e `npx loopskills-cli install …` funciona a partir de uma máquina limpa, provado em container.
-- [ ] Skill instalada pelo `loopskills` é enxergada por `openskills list` sem que nenhuma das duas ferramentas conheça a outra (interoperabilidade por layout, per ADR 0005 § decisão 4).
+- [x] `loopskills install <skill-id>` baixa a revisão do registry e materializa a pasta em `.claude/skills/<name>/`, project-local por padrão e global com `--global` — o **mesmo layout** que os agentes já leem, e o mesmo do `openskills` (`src/utils/dirs.ts`).
+- [x] O zip é verificado contra o `content_hash` **antes** de tocar o disco; hash divergente aborta sem escrever nada e sem deixar pasta parcial.
+- [x] Metadado de proveniência gravado na pasta (registry, `skill_id`, `revision_id`, data), de modo que `install` seja idempotente e `update` saiba de onde veio.
+- [ ] *(pendente — requer token npm rotacionado; ver nota abaixo)* `loopskills-cli` publicado no npm — hoje é `private: true`, sem `files` nem `publishConfig` — e `npx loopskills-cli install …` funciona a partir de uma máquina limpa, provado em container.
+- [x] *(provado com o `openskills` real: `minha-skill (project)` listada — 2026-07-31)* Skill instalada pelo `loopskills` é enxergada por `openskills list` sem que nenhuma das duas ferramentas conheça a outra (interoperabilidade por layout, per ADR 0005 § decisão 4).
 
 **Dependencies:** M11.
 
