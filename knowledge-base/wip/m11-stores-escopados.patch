@@ -1,0 +1,400 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2ab3dce..846c59a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@ ao [Semantic Versioning](https://semver.org/).
+ ## [Unreleased]
+ 
+ ### Added
++- **Fundação do isolamento entre inquilinos** (M11, em andamento): cada skill agora pertence a um *workspace*. O identificador da skill deixou de ser único globalmente e passou a ser único **por workspace** — antes, o primeiro cliente a registrar `deploy-helper` bloquearia esse nome para todos os outros, para sempre. Instalações existentes continuam funcionando sem mudança: tudo o que já estava gravado passou a pertencer ao workspace `default`.
+ - **Integração contínua** (M10): o repositório passa a verificar todo PR e todo push no trunk. `ci` (build → lint → typecheck → testes, sem banco), `integration` (suítes contra Postgres real, mais uma execução diária), `security-sast` (semgrep OWASP + varredura de segredos), `actionlint` (valida os próprios workflows) e `publish` (imagem de container assinada, publicada só atrás dos gates). Antes disso não havia verificação automática alguma.
+ - **Imagem de container** publicável: `Dockerfile` multi-stage rodando como usuário não-root, com healthcheck em `/v1/health`. A imagem é escaneada por Trivy (CRITICAL/HIGH) e assinada com cosign antes de ir para o registry.
+ - **Prontidão para código aberto**: `LICENSE` (Apache-2.0), `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md` e `CODE_OF_CONDUCT.md`. O `SECURITY.md` declara explicitamente que ainda não há autenticação nem isolamento entre inquilinos, e orienta a não expor a API à internet pública enquanto isso for verdade.
+diff --git a/packages/api/src/server/app.ts b/packages/api/src/server/app.ts
+index 641854f..3817ca7 100644
+--- a/packages/api/src/server/app.ts
++++ b/packages/api/src/server/app.ts
+@@ -1,5 +1,11 @@
+-import { type EmbeddingProvider, type PayloadValidator, type SecretScanner } from 'loopskills';
+-import { Hono } from 'hono';
++import {
++  DEFAULT_PRINCIPAL,
++  type EmbeddingProvider,
++  type PayloadValidator,
++  type Principal,
++  type SecretScanner,
++} from 'loopskills';
++import { Hono, type Context } from 'hono';
+ import { type Pool } from 'pg';
+ import type PgBoss from 'pg-boss';
+ 
+@@ -36,6 +42,17 @@ export interface CreateAppOptions {
+   readonly dnsResolver?: DnsResolver;
+   /** Embedder for the retrieve endpoint (defaults to env-selected). */
+   readonly embedder?: EmbeddingProvider;
++  /**
++   * Resolve QUEM esta chamando — o inquilino e suas capacidades (M11).
++   *
++   * PORTA, e nao cabecalho, DE PROPOSITO (ADR-M11-2). Aceitar um `x-workspace-id` tornaria o
++   * isolamento falsificavel por qualquer cliente: bastaria trocar o cabecalho para ler o
++   * catalogo alheio. Enquanto a autenticacao real nao existe (M12), o default resolve para
++   * o workspace `default` — a ponte legada, que mantem a instalacao single-tenant intacta.
++   *
++   * Os testes injetam resolvers distintos para provar isolamento SEM abrir essa porta.
++   */
++  readonly principalResolver?: (c: Context) => Principal;
+ }
+ 
+ /** Build the Hono app with injected dependencies (DIP, ADR-3). */
+@@ -49,11 +66,19 @@ export function createApp(opts: CreateAppOptions): Hono {
+     return c.json({ error: 'internal_error' }, 500);
+   });
+ 
++  // O Principal e resolvido UMA vez por requisicao e carregado no contexto; os stores sao
++  // construidos JA ESCOPADOS a ele. Nenhum handler recebe um store global.
++  const resolvePrincipal = opts.principalResolver ?? ((): Principal => DEFAULT_PRINCIPAL);
++  app.use('*', async (c, next) => {
++    c.set('principal', resolvePrincipal(c));
++    await next();
++  });
++
+   registerHealthRoutes(app);
+   registerSkillsRoutes(app, {
+-    skillsStore: createSkillsStore(db),
+-    revisionsStore: createRevisionsStore(db),
+-    operationsStore: createOperationsStore(db),
++    skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
++    revisionsStoreFor: (ws: string) => createRevisionsStore(db, ws),
++    operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
+     queue: opts.queue,
+     payloadValidator: opts.payloadValidator ?? createYauzlPayloadValidator(),
+     secretScanner: opts.secretScanner ?? createSecretlintScanner(),
+@@ -61,9 +86,9 @@ export function createApp(opts: CreateAppOptions): Hono {
+     reservationHours: opts.reservationHours ?? envReservationHours(),
+     maxBodyBytes: opts.maxBodyBytes ?? envMaxBodyBytes(),
+   });
+-  registerOperationsRoutes(app, { operationsStore: createOperationsStore(db) });
++  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(db, ws) });
+   registerWebhookEndpointRoutes(app, {
+-    endpointsStore: createWebhookEndpointsStore(db),
++    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(db, ws),
+     logger,
+     ...(opts.dnsResolver !== undefined ? { dnsResolver: opts.dnsResolver } : {}),
+   });
+diff --git a/packages/api/src/server/store/embeddings-store.ts b/packages/api/src/server/store/embeddings-store.ts
+index 5a6ef6a..46e5594 100644
+--- a/packages/api/src/server/store/embeddings-store.ts
++++ b/packages/api/src/server/store/embeddings-store.ts
+@@ -43,7 +43,7 @@ export interface EmbeddingsStore {
+   listByRevision(revisionId: string): Promise<EmbeddingRow[]>;
+ }
+ 
+-export function createEmbeddingsStore(db: Db): EmbeddingsStore {
++export function createEmbeddingsStore(db: Db, workspaceId: string): EmbeddingsStore {
+   return {
+     async getEmbedSourceBySkill(skillId) {
+       const rows = await db
+@@ -56,7 +56,13 @@ export function createEmbeddingsStore(db: Db): EmbeddingsStore {
+         })
+         .from(skills)
+         .innerJoin(skillRevisions, eq(skillRevisions.revisionId, skills.latestRevisionId))
+-        .where(and(eq(skills.skillId, skillId), isNull(skills.deletedAt)))
++        .where(
++          and(
++            eq(skills.workspaceId, workspaceId),
++            eq(skills.skillId, skillId),
++            isNull(skills.deletedAt),
++          ),
++        )
+         .limit(1);
+       return rows[0];
+     },
+@@ -72,7 +78,13 @@ export function createEmbeddingsStore(db: Db): EmbeddingsStore {
+         })
+         .from(skillRevisions)
+         .innerJoin(skills, eq(skills.skillId, skillRevisions.skillId))
+-        .where(and(eq(skillRevisions.revisionId, revisionId), isNull(skills.deletedAt)))
++        .where(
++          and(
++            eq(skillRevisions.workspaceId, workspaceId),
++            eq(skillRevisions.revisionId, revisionId),
++            isNull(skills.deletedAt),
++          ),
++        )
+         .limit(1);
+       return rows[0];
+     },
+@@ -96,7 +108,12 @@ export function createEmbeddingsStore(db: Db): EmbeddingsStore {
+     },
+ 
+     async listByRevision(revisionId) {
+-      return db.select().from(embeddings).where(eq(embeddings.revisionId, revisionId));
++      return db
++        .select()
++        .from(embeddings)
++        .where(
++          and(eq(embeddings.workspaceId, workspaceId), eq(embeddings.revisionId, revisionId)),
++        );
+     },
+   } satisfies EmbeddingsStore;
+ }
+diff --git a/packages/api/src/server/store/operations-store.ts b/packages/api/src/server/store/operations-store.ts
+index 03b2b8f..7a8c84c 100644
+--- a/packages/api/src/server/store/operations-store.ts
++++ b/packages/api/src/server/store/operations-store.ts
+@@ -1,6 +1,6 @@
+ import { type Operation, type OperationState, OperationStateSchema } from 'loopskills/contract';
+ import { operations } from 'loopskills/db';
+-import { eq } from 'drizzle-orm';
++import { and, eq } from 'drizzle-orm';
+ 
+ import { type Db } from '../db.js';
+ import { isUniqueViolation } from '../persistence/pg-errors.js';
+@@ -48,9 +48,9 @@ function toOperation(row: {
+   };
+ }
+ 
+-export function createOperationsStore(db: Db): OperationsStore {
++export function createOperationsStore(db: Db, workspaceId: string): OperationsStore {
+   async function getByIdempotencyKey(key: string): Promise<Operation | undefined> {
+-    const rows = await db.select().from(operations).where(eq(operations.idempotencyKey, key)).limit(1);
++    const rows = await db.select().from(operations).where(and(eq(operations.workspaceId, workspaceId), eq(operations.idempotencyKey, key))).limit(1);
+     const row = rows[0];
+     return row === undefined ? undefined : toOperation(row);
+   }
+@@ -87,7 +87,7 @@ export function createOperationsStore(db: Db): OperationsStore {
+       const rows = await db
+         .select()
+         .from(operations)
+-        .where(eq(operations.operationId, operationId))
++        .where(and(eq(operations.workspaceId, workspaceId), eq(operations.operationId, operationId)))
+         .limit(1);
+       const row = rows[0];
+       return row === undefined ? undefined : toOperation(row);
+@@ -97,7 +97,7 @@ export function createOperationsStore(db: Db): OperationsStore {
+       await db
+         .update(operations)
+         .set({ state, error: error ?? null, updateTime: new Date() })
+-        .where(eq(operations.operationId, operationId));
++        .where(and(eq(operations.workspaceId, workspaceId), eq(operations.operationId, operationId)));
+     },
+   };
+ }
+diff --git a/packages/api/src/server/store/revisions-store.ts b/packages/api/src/server/store/revisions-store.ts
+index 392f516..2ca431c 100644
+--- a/packages/api/src/server/store/revisions-store.ts
++++ b/packages/api/src/server/store/revisions-store.ts
+@@ -1,5 +1,5 @@
+ import { skillRevisions } from 'loopskills/db';
+-import { desc, eq } from 'drizzle-orm';
++import { and, desc, eq } from 'drizzle-orm';
+ 
+ import { type Db } from '../db.js';
+ 
+@@ -32,7 +32,7 @@ function toView(row: {
+   };
+ }
+ 
+-export function createRevisionsStore(db: Db): RevisionsStore {
++export function createRevisionsStore(db: Db, workspaceId: string): RevisionsStore {
+   return {
+     async listBySkill(skillId) {
+       const rows = await db
+@@ -43,7 +43,12 @@ export function createRevisionsStore(db: Db): RevisionsStore {
+           createTime: skillRevisions.createTime,
+         })
+         .from(skillRevisions)
+-        .where(eq(skillRevisions.skillId, skillId))
++        .where(
++          and(
++            eq(skillRevisions.workspaceId, workspaceId),
++            eq(skillRevisions.skillId, skillId),
++          ),
++        )
+         .orderBy(desc(skillRevisions.createTime), desc(skillRevisions.revisionId));
+       return rows.map(toView);
+     },
+@@ -57,7 +62,14 @@ export function createRevisionsStore(db: Db): RevisionsStore {
+           createTime: skillRevisions.createTime,
+         })
+         .from(skillRevisions)
+-        .where(eq(skillRevisions.revisionId, revisionId))
++        // O inquilino entra mesmo com `revisionId` sendo unico: sem ele, quem descobrisse
++        // (ou adivinhasse) o id de uma revisao alheia leria o payload de outro cliente.
++        .where(
++          and(
++            eq(skillRevisions.workspaceId, workspaceId),
++            eq(skillRevisions.revisionId, revisionId),
++          ),
++        )
+         .limit(1);
+       const row = rows[0];
+       return row === undefined ? undefined : toView(row);
+diff --git a/packages/api/src/server/store/skills-store.ts b/packages/api/src/server/store/skills-store.ts
+index a856f41..59fb24c 100644
+--- a/packages/api/src/server/store/skills-store.ts
++++ b/packages/api/src/server/store/skills-store.ts
+@@ -93,16 +93,36 @@ const liveColumns = {
+  * so the lexical index is always consistent — including metadata-only updates
+  * that do not create a new revision.
+  */
+-function refreshSearchText(executor: { execute: (q: ReturnType<typeof sql>) => Promise<unknown> }, skillId: string): Promise<unknown> {
++function refreshSearchText(
++  executor: { execute: (q: ReturnType<typeof sql>) => Promise<unknown> },
++  workspaceId: string,
++  skillId: string,
++): Promise<unknown> {
+   return executor.execute(sql`
+     UPDATE skills s
+     SET search_text = s.name || ' ' || s.description || ' ' || coalesce(r.skill_md, '')
+     FROM skill_revisions r
+-    WHERE r.revision_id = s.latest_revision_id AND s.skill_id = ${skillId}
++    WHERE r.revision_id = s.latest_revision_id
++      AND s.workspace_id = ${workspaceId}
++      AND s.skill_id = ${skillId}
+   `);
+ }
+ 
+-export function createSkillsStore(db: Db): SkillsStore {
++/**
++ * Cria um store JA ESCOPADO a um workspace.
++ *
++ * POR QUE A FACTORY RECEBE O INQUILINO, em vez de cada metodo receber um `workspaceId`:
++ * sao 17 operacoes so neste store (52 no conjunto). Com o inquilino como parametro de
++ * metodo, basta UMA chamada esquecida para vazar o catalogo inteiro de outro cliente — e o
++ * compilador nao ajuda, porque o parametro estaria la, so preenchido errado.
++ *
++ * Escopando na construcao, o filtro deixa de ser disciplina e vira estrutura: nao existe
++ * caminho de codigo que alcance o store sem antes ter resolvido de quem e a requisicao.
++ * E o mesmo desenho do `memory.withWorkspace('acme')` do loopmem.
++ */
++export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
++  /** Todo predicado nasce ancorado no inquilino. */
++  const ws = eq(skills.workspaceId, workspaceId);
+   return {
+     async createWithRevision(input) {
+       const revisionId = `rev_${createId()}`;
+@@ -114,6 +134,7 @@ export function createSkillsStore(db: Db): SkillsStore {
+           .delete(skills)
+           .where(
+             and(
++              ws,
+               eq(skills.skillId, input.skillId),
+               isNotNull(skills.deletedAt),
+               lt(skills.reservedUntil, sql`now()`),
+@@ -121,10 +142,18 @@ export function createSkillsStore(db: Db): SkillsStore {
+           )
+           .returning({ skillId: skills.skillId });
+         if (purged.length > 0) {
+-          await tx.delete(skillRevisions).where(eq(skillRevisions.skillId, input.skillId));
++          await tx
++            .delete(skillRevisions)
++            .where(
++              and(
++                eq(skillRevisions.workspaceId, workspaceId),
++                eq(skillRevisions.skillId, input.skillId),
++              ),
++            );
+         }
+         try {
+           await tx.insert(skills).values({
++            workspaceId,
+             skillId: input.skillId,
+             name: input.name,
+             description: input.description,
+@@ -139,13 +168,14 @@ export function createSkillsStore(db: Db): SkillsStore {
+         }
+         await tx.insert(skillRevisions).values({
+           revisionId,
++          workspaceId,
+           skillId: input.skillId,
+           payload: input.payload,
+           contentHash: input.contentHash,
+           frontmatter: input.frontmatter,
+           skillMd: input.skillMd,
+         });
+-        await refreshSearchText(tx, input.skillId);
++        await refreshSearchText(tx, workspaceId, input.skillId);
+       });
+     },
+ 
+@@ -154,6 +184,7 @@ export function createSkillsStore(db: Db): SkillsStore {
+       await db.transaction(async (tx) => {
+         await tx.insert(skillRevisions).values({
+           revisionId,
++          workspaceId,
+           skillId,
+           payload: rev.payload,
+           contentHash: rev.contentHash,
+@@ -163,8 +194,8 @@ export function createSkillsStore(db: Db): SkillsStore {
+         await tx
+           .update(skills)
+           .set({ latestRevisionId: revisionId, updateTime: new Date() })
+-          .where(eq(skills.skillId, skillId));
+-        await refreshSearchText(tx, skillId);
++          .where(and(ws, eq(skills.skillId, skillId)));
++        await refreshSearchText(tx, workspaceId, skillId);
+       });
+       return revisionId;
+     },
+@@ -178,8 +209,8 @@ export function createSkillsStore(db: Db): SkillsStore {
+         patch['description'] = fields.description;
+       }
+       await db.transaction(async (tx) => {
+-        await tx.update(skills).set(patch).where(eq(skills.skillId, skillId));
+-        await refreshSearchText(tx, skillId);
++        await tx.update(skills).set(patch).where(and(ws, eq(skills.skillId, skillId)));
++        await refreshSearchText(tx, workspaceId, skillId);
+       });
+     },
+ 
+@@ -187,7 +218,7 @@ export function createSkillsStore(db: Db): SkillsStore {
+       const rows = await db
+         .select(liveColumns)
+         .from(skills)
+-        .where(and(eq(skills.skillId, skillId), isNull(skills.deletedAt)))
++        .where(and(ws, eq(skills.skillId, skillId), isNull(skills.deletedAt)))
+         .limit(1);
+       const row = rows[0];
+       return row === undefined ? undefined : toView(row);
+@@ -196,8 +227,8 @@ export function createSkillsStore(db: Db): SkillsStore {
+     async listPaginated(pageSize, pageToken) {
+       const where =
+         pageToken === null
+-          ? isNull(skills.deletedAt)
+-          : and(isNull(skills.deletedAt), gt(skills.skillId, pageToken));
++          ? and(ws, isNull(skills.deletedAt))
++          : and(ws, isNull(skills.deletedAt), gt(skills.skillId, pageToken));
+       const rows = await db
+         .select(liveColumns)
+         .from(skills)
+@@ -217,7 +248,7 @@ export function createSkillsStore(db: Db): SkillsStore {
+       const result = await db
+         .update(skills)
+         .set({ state: 'DELETED', deletedAt: new Date(), reservedUntil, updateTime: new Date() })
+-        .where(and(eq(skills.skillId, skillId), isNull(skills.deletedAt)))
++        .where(and(ws, eq(skills.skillId, skillId), isNull(skills.deletedAt)))
+         .returning({ skillId: skills.skillId });
+       return result.length > 0;
+     },
+@@ -228,6 +259,7 @@ export function createSkillsStore(db: Db): SkillsStore {
+         .from(skills)
+         .where(
+           and(
++            ws,
+             eq(skills.skillId, skillId),
+             isNotNull(skills.reservedUntil),
+             gt(skills.reservedUntil, sql`now()`),
+diff --git a/packages/api/src/server/store/webhook-endpoints-store.ts b/packages/api/src/server/store/webhook-endpoints-store.ts
+index 072dd78..f7ba2ab 100644
+--- a/packages/api/src/server/store/webhook-endpoints-store.ts
++++ b/packages/api/src/server/store/webhook-endpoints-store.ts
+@@ -120,7 +120,7 @@ function toRecord(row: WebhookDeliveryRow): DeliveryRecord {
+   };
+ }
+ 
+-export function createWebhookEndpointsStore(db: Db): WebhookEndpointsStore {
++export function createWebhookEndpointsStore(db: Db, workspaceId: string): WebhookEndpointsStore {
+   return {
+     async create(input) {
+       await db.insert(webhookEndpoints).values({

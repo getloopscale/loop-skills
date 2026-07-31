@@ -1,4 +1,4 @@
-import { type WebhookSender } from 'loopscale-skillregistry';
+import { type WebhookSender } from 'loopskills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';

@@ -1,7 +1,11 @@
+import { pathToFileURL } from 'node:url';
+
 import { serve } from '@hono/node-server';
-import { assertEmbeddingDim } from 'loopscale-skillregistry';
+import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID } from 'loopskills';
+import { runMigrations } from 'loopskills/migrate';
 
 import { createApp } from './server/app.js';
+import { createApiKeyVerifier } from './server/auth/api-key-verifier.js';
 import { createDb, createPool } from './server/db.js';
 import {
   createEmbedEnqueuer,
@@ -17,6 +21,7 @@ import {
   JOB_NAMES,
   WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
 } from './server/queue/queue.js';
+import { createApiKeysStore } from './server/store/api-keys-store.js';
 import { createEmbeddingsStore } from './server/store/embeddings-store.js';
 import { createWebhookEndpointsStore } from './server/store/webhook-endpoints-store.js';
 import {
@@ -29,6 +34,59 @@ import { createWebhookReconciler, startWebhookReconciler } from './server/webhoo
 import { createHttpWebhookSender } from './server/webhooks/webhook-sender.js';
 import { buildWorkerHandlers } from './server/wiring.js';
 import { composeTerminalHooks, registerWorker } from './server/worker.js';
+
+/**
+ * Traduz o AMBIENTE nas opções de composição do app (M12 / M17 / M20).
+ *
+ * Pura e exportada de propósito. Enquanto esta decisão vivia embutida em `main()`, a única
+ * forma de verificar a composição de PRODUÇÃO era subir o processo — e ninguém subia: os
+ * testes montavam `createApp` com as opções à mão e provavam um sistema que o binário não
+ * era. Foi assim que auth, rate limit e distribuição ficaram escritos, testados e desligados,
+ * com `GET /v1/skills` respondendo 200 sem credencial no serviço implantado.
+ *
+ * Separar DECISÃO (esta função) de EFEITO (`main`) é o que torna o gate verificável.
+ */
+export interface EnvAppOptions {
+  readonly authRequired: boolean;
+  /** Credencial de plataforma (M22). Vazia = rota de cunhagem NÃO registrada. */
+  readonly platformAdminKey?: string;
+  readonly rateLimit?: { readonly read: number; readonly write: number; readonly windowMs: number };
+  readonly distribution?: { readonly defaultQuota: number; readonly windowMs: number };
+}
+
+export function resolveAppOptionsFromEnv(env: Record<string, string | undefined>): EnvAppOptions {
+  // Exigir credencial é decisão de OPERAÇÃO, não default de código: ligar por omissão
+  // devolveria 401 a todo chamador já integrado no deploy seguinte, sem aviso. Mesmo padrão
+  // do loopmem (`parseRequireCredentialEnv`).
+  const authRequired = ['true', '1'].includes((env['LOOPSKILLS_AUTH_REQUIRED'] ?? '').trim().toLowerCase());
+
+  // Os DOIS limites são obrigatórios juntos: ligar só um deixa a outra classe de rota sem
+  // teto, e meia proteção é pior que nenhuma — passa a impressão de um guard que não existe.
+  const read = Number(env['LOOPSKILLS_RATE_LIMIT_READ'] ?? '0');
+  const write = Number(env['LOOPSKILLS_RATE_LIMIT_WRITE'] ?? '0');
+  const limitesValidos = Number.isFinite(read) && Number.isFinite(write) && read > 0 && write > 0;
+  const rateLimit = limitesValidos
+    ? { read, write, windowMs: Number(env['LOOPSKILLS_RATE_LIMIT_WINDOW_MS'] ?? '60000') }
+    : undefined;
+
+  const quota = Number(env['LOOPSKILLS_DISTRIBUTION_QUOTA'] ?? '0');
+  const distribution =
+    Number.isFinite(quota) && quota > 0
+      ? { defaultQuota: quota, windowMs: Number(env['LOOPSKILLS_DISTRIBUTION_WINDOW_MS'] ?? '60000') }
+      : undefined;
+
+  // A credencial de plataforma NÃO tem default: ou o operador a provisiona, ou a rota
+  // de cunhagem não existe. Um valor embutido seria um segredo compartilhado por toda
+  // instalação — o pior tipo, porque parece configurado.
+  const platformAdminKey = (env['LOOPSKILLS_PLATFORM_ADMIN_KEY'] ?? '').trim();
+
+  return {
+    authRequired,
+    ...(platformAdminKey !== '' ? { platformAdminKey } : {}),
+    ...(rateLimit !== undefined ? { rateLimit } : {}),
+    ...(distribution !== undefined ? { distribution } : {}),
+  };
+}
 
 const SHUTDOWN_DEADLINE_MS = 30_000;
 const RECONCILER_INTERVAL_MS = 30_000;
@@ -46,6 +104,20 @@ async function main(): Promise<void> {
   const pool = createPool(uri);
   const queue = createQueue(uri);
 
+  // O schema da APLICAÇÃO vem antes de tudo — a imagem é autossuficiente.
+  //
+  // Sem este passo o serviço subia com ZERO tabelas contra um banco novo: `/v1/health`
+  // devolvia 200 (ele é estático de propósito — liveness dependente do banco deixaria uma
+  // queda de 30 s matar o container) enquanto `/v1/skills` devolvia 500. Um serviço
+  // "saudável" servindo erro em tudo é pior que um fora do ar: o painel o conta como frota
+  // completa. Observado no dev host em 2026-07-30, no primeiro deploy real.
+  //
+  // Vem ANTES de `queue.start()` pela mesma razão que ele vem antes de `serve()`: quem
+  // depende do schema não pode correr antes de o schema existir. `runMigrations` serializa
+  // réplicas concorrentes com advisory lock — migrar no boot é seguro com N réplicas.
+  await runMigrations(pool);
+  logger.info({}, 'schema aplicado');
+
   // pg-boss MUST start before serve() — bootstraps its schema (pg-boss v10).
   await queue.start();
   await queue.createQueue(JOB_NAMES.CREATE_SKILL);
@@ -57,8 +129,8 @@ async function main(): Promise<void> {
   await queue.createQueue(EMBED_SKILL_DLQ_QUEUE_NAME);
 
   const db = createDb(pool);
-  const endpointsStore = createWebhookEndpointsStore(db);
-  const embeddingsStore = createEmbeddingsStore(db);
+  const endpointsStore = createWebhookEndpointsStore(db, DEFAULT_WORKSPACE_ID);
+  const embeddingsStore = createEmbeddingsStore(db, DEFAULT_WORKSPACE_ID);
 
   // Select the embedding provider. Probe the dimension at boot ONLY for the
   // deterministic stub (free, instant). For network providers a live boot probe
@@ -101,9 +173,33 @@ async function main(): Promise<void> {
   const reconciler = createWebhookReconciler({ endpointsStore, queue, logger });
   const stopReconciler = startWebhookReconciler(reconciler, RECONCILER_INTERVAL_MS, logger);
 
-  const app = createApp({ pool, queue, logger });
+  // COMPOSITION ROOT — auth, rate limit e distribuição são OPCIONAIS em `createApp` e só
+  // montam quando passados. Nenhum era: quatro milestones escritos, testados e inalcançáveis.
+  const envOpts = resolveAppOptionsFromEnv(process.env);
+  const authVerifier = envOpts.authRequired ? createApiKeyVerifier(createApiKeysStore(db)) : undefined;
+  logger.info(
+    {
+      auth_required: envOpts.authRequired,
+      rate_limit: envOpts.rateLimit !== undefined,
+      distribution: envOpts.distribution !== undefined,
+      platform_mint: envOpts.platformAdminKey !== undefined,
+    },
+    envOpts.authRequired
+      ? 'auth ATIVA — credencial obrigatória em toda rota exceto /v1/health e /v1/version'
+      : 'auth DESLIGADA (LOOPSKILLS_AUTH_REQUIRED != true) — o serviço não deve ser exposto assim',
+  );
+
+  const app = createApp({
+    pool,
+    queue,
+    logger,
+    ...(authVerifier !== undefined ? { authVerifier } : {}),
+    ...(envOpts.rateLimit !== undefined ? { rateLimit: envOpts.rateLimit } : {}),
+    ...(envOpts.distribution !== undefined ? { distribution: envOpts.distribution } : {}),
+    ...(envOpts.platformAdminKey !== undefined ? { platformAdminKey: envOpts.platformAdminKey } : {}),
+  });
   const server = serve({ fetch: app.fetch, port }, (info) => {
-    logger.info({ port: info.port }, 'loopscale-skillregistry-api listening');
+    logger.info({ port: info.port }, 'loopskills-api listening');
   });
 
   // Drain order is non-negotiable: server.close → reconciler → queue.stop → pool.end.
@@ -119,8 +215,21 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`${JSON.stringify({ level: 'error', msg: 'boot failed', err: message })}\n`);
-  process.exit(1);
-});
+/**
+ * Só sobe o servidor quando ESTE módulo é o entrypoint.
+ *
+ * Sem a guarda, um `import` deste arquivo executava `main()` — e como ele exige
+ * `LOOPSKILLS_PG_URI`, qualquer teste que quisesse verificar a COMPOSIÇÃO derrubava o
+ * processo com `process.exit(1)`. Era mais uma razão pela qual ninguém testava o composition
+ * root: o módulo não podia ser importado. Separar decisão de efeito exige que o efeito não
+ * aconteça só por alguém olhar.
+ */
+const ehEntrypoint = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (ehEntrypoint) {
+  main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`${JSON.stringify({ level: 'error', msg: 'boot failed', err: message })}\n`);
+    process.exit(1);
+  });
+}

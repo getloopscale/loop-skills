@@ -1,5 +1,5 @@
-import { skillRevisions } from 'loopscale-skillregistry/db';
-import { desc, eq } from 'drizzle-orm';
+import { skillRevisions } from 'loopskills/db';
+import { and, desc, eq } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
 
@@ -16,6 +16,12 @@ export interface RevisionsStore {
   listBySkill(skillId: string): Promise<RevisionView[]>;
   /** A single revision by id (metadata). */
   getById(revisionId: string): Promise<RevisionView | undefined>;
+  /**
+   * Bytes da revisão (M7). Separado de `getById` de propósito: o payload é o corpo
+   * executável e pode ter megabytes, e embuti-lo no metadado faria toda listagem e todo
+   * `update --diff` carregarem o zip inteiro para exibir uma linha.
+   */
+  getPayload(revisionId: string): Promise<Buffer | undefined>;
 }
 
 function toView(row: {
@@ -32,7 +38,7 @@ function toView(row: {
   };
 }
 
-export function createRevisionsStore(db: Db): RevisionsStore {
+export function createRevisionsStore(db: Db, workspaceId: string): RevisionsStore {
   return {
     async listBySkill(skillId) {
       const rows = await db
@@ -43,7 +49,12 @@ export function createRevisionsStore(db: Db): RevisionsStore {
           createTime: skillRevisions.createTime,
         })
         .from(skillRevisions)
-        .where(eq(skillRevisions.skillId, skillId))
+        .where(
+          and(
+            eq(skillRevisions.workspaceId, workspaceId),
+            eq(skillRevisions.skillId, skillId),
+          ),
+        )
         .orderBy(desc(skillRevisions.createTime), desc(skillRevisions.revisionId));
       return rows.map(toView);
     },
@@ -57,10 +68,37 @@ export function createRevisionsStore(db: Db): RevisionsStore {
           createTime: skillRevisions.createTime,
         })
         .from(skillRevisions)
-        .where(eq(skillRevisions.revisionId, revisionId))
+        // O inquilino entra mesmo com `revisionId` sendo unico: sem ele, quem descobrisse
+        // (ou adivinhasse) o id de uma revisao alheia leria o payload de outro cliente.
+        .where(
+          and(
+            eq(skillRevisions.workspaceId, workspaceId),
+            eq(skillRevisions.revisionId, revisionId),
+          ),
+        )
         .limit(1);
       const row = rows[0];
       return row === undefined ? undefined : toView(row);
+    },
+
+    async getPayload(revisionId) {
+      const rows = await db
+        .select({ payload: skillRevisions.payload })
+        .from(skillRevisions)
+        // MESMO filtro de inquilino do `getById`, e aqui ele pesa mais: o que vaza não é
+        // metadado, é o corpo que o agente do outro cliente vai carregar e executar.
+        .where(
+          and(
+            eq(skillRevisions.workspaceId, workspaceId),
+            eq(skillRevisions.revisionId, revisionId),
+          ),
+        )
+        .limit(1);
+      const row = rows[0];
+      // `bytea` já chega como Buffer — o tipo da coluna diz isso e o driver cumpre. Havia
+      // aqui um normalize defensivo, e o lint mostrou que a asserção que ele exigia era
+      // desnecessária: a guarda não protegia de nada que o tipo permitisse.
+      return row?.payload;
     },
   };
 }

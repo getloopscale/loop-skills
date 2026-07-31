@@ -1,0 +1,115 @@
+# Gate rápido e SEM banco: build + lint + typecheck + testes.
+#
+# O DEFEITO QUE ISTO PREVINE: até M10 o repositório tinha ZERO workflows. 5.483 LoC, 32
+# arquivos de teste e nenhuma verificação automática — a única barreira antes de `develop`
+# era a leitura humana do diff.
+#
+# ESCOPO: aqui rodam os quatro gates genuinamente livres de I/O. O loopmem exclui
+# `pnpm test` do gate equivalente porque parte da suíte dele abre `Pool` real e vazaria
+# ECONNREFUSED sem banco. AQUI ESSA RAZÃO NÃO EXISTE, e foi verificado antes de decidir:
+# `packages/api/tests/contract/api.contract.test.ts:9` usa `fakePool = {} as unknown as Pool`
+# — só o tipo. `pnpm test` roda verde sem banco em ~11s (74 + 46 + core). Copiar a exclusão
+# do loopmem teria sido cargo cult (ADR-M10-2 do plano).
+name: CI
+
+# GATILHOS: PR para `develop`/`main`, mais push em `develop`.
+#
+# POR QUE OS DOIS, e não um: o gate de PR mata o defeito antes de entrar no trunk; o de push
+# pós-merge pega o que só existe DEPOIS do merge — dois PRs verdes isoladamente que se
+# quebram juntos (conflito semântico). Escopos diferentes, não redundância.
+on:
+  # Invocado por publish.yml como gate encadeado, e disparado direto num PR.
+  workflow_call:
+  pull_request:
+    branches: [develop, main]
+    paths-ignore:
+      - '.claude/**'
+      - '**/*.md'
+      - 'docs/**'
+      - 'prototype/**'
+  push:
+    branches: [develop]
+    paths-ignore:
+      - '.claude/**'
+      - '**/*.md'
+      - 'docs/**'
+      - 'prototype/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  # Chaveado pela BRANCH, não por `github.ref`. Um push em develop e o PR do MESMO commit
+  # carregam `github.ref` diferentes (`refs/heads/develop` vs `refs/pull/N/merge`), cairiam
+  # em grupos distintos e AMBOS rodariam — o dobro do trabalho para o mesmo commit.
+  #
+  # CONSEQUÊNCIA ESPERADA, NÃO DEFEITO: todo push em `develop` deixa um run deste workflow
+  # com status `cancelled`, e ele LÊ-SE COMO FALHA na lista de runs. Não é. O push dispara
+  # DOIS caminhos para o mesmo commit — este workflow direto, e o `publish.yml`, que invoca
+  # este mesmo arquivo por `workflow_call` (job `gate-ci`). Numa chamada assim o workflow
+  # chamado herda o contexto do CHAMADOR: `github.event.pull_request` é nulo e `ref_name` é
+  # `develop`, então as duas instâncias caem no MESMO grupo `ci-develop` e `cancel-in-progress`
+  # mata a que começou antes. O gate continua rodando — dentro do `publish`, sob o nome
+  # `gate-ci`. Verificado em 915c87a: run avulso `cancelled`, `gate-ci` do publish `success`.
+  #
+  # ANTES DE "CORRIGIR": confira o `gate-ci` do run de `publish` do mesmo SHA. Remover este
+  # bloco ou trocar a chave faria os dois rodarem, dobrando o custo de CI para o mesmo commit
+  # — que é precisamente o que ele existe para evitar.
+  group: ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: build + lint + typecheck + test (sem banco)
+    # Frota Blacksmith, adotada em 2026-07-30 junto com a transferência para a organização
+    # `getloopscale`. As DUAS pré-condições foram verificadas por comando ANTES de aplicar a label:
+    #   gh api repos/getloopscale/loop-skills --jq .owner.type   → "Organization"
+    #   gh api orgs/getloopscale/installations                   → "blacksmith-sh" presente
+    # Aplicar a label sem elas deixa o job `queued` para SEMPRE, sem erro algum — medido no
+    # loopmcp (>24h em fila). O sintoma não é uma falha; é silêncio.
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Folga sobre o observado (~1 min local). Muito abaixo do default de 360, que deixaria um
+    # hang segurando a fila.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.4.0
+        with:
+          version: 11.1.0
+
+      - name: Setup Node
+        # Precisa casar o major do Dockerfile — testar num major diferente do que se publica
+        # é como um worker morto chegar ao host de dev com a esteira verde. Travado por
+        # `tests/workflows/gates.test.ts`.
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Build PRIMEIRO. Os pacotes consomem os `.d.ts` uns dos outros a partir de `dist/`;
+      # num checkout limpo nada que precise de TIPOS resolve os aliases de workspace antes disto.
+      #
+      # O DEFEITO QUE ESTA ORDEM PREVINE (medido no loopmem, run 30306550640): com `Lint`
+      # antes do `Build`, as regras `@typescript-eslint/no-unsafe-*` — que são TYPE-AWARE —
+      # acusaram 14 erros em código que ninguém havia tocado, porque sem `dist/` os imports
+      # entre pacotes resolvem para `any`. Travado por `tests/workflows/gates.test.ts`.
+      - name: Build
+        run: pnpm run build
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+      # Auto-verificação: a suíte que trava os invariantes destes próprios workflows.
+      - name: Test — invariantes dos workflows
+        run: pnpm run test:workflows
