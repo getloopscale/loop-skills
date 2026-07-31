@@ -443,17 +443,17 @@ semântica sem valor no dia 1 — sem abrir o acervo de todo mundo.
 
 ---
 
-### M15 — [ ] Servidor MCP (`loopskills-mcp`)
+### M15 — [x] Servidor MCP (`loopskills-mcp`)
 
 **Objective:** Expor o registry como servidor MCP, a porta pela qual os agentes do
 ecossistema consomem capacidades — o mesmo lugar que o `loopmem` ocupa hoje.
 
 **Definition of done:**
 
-- [ ] Pacote `packages/mcp` publicando `loopskills-mcp`, conforme o padrão de nomes da seção 2 do LoopScale Architecture Standard.
-- [ ] Ferramentas MCP para descobrir e obter skill (busca por intenção, obter por id, listar revisões), com **os âncoras de tenant vindos do contexto autenticado do transporte** — nunca de argumento da ferramenta.
-- [ ] `.mcp.json.example` + registro no `loopmcp` com isolamento por tenant (Model B), como o loopmem.
-- [ ] Teste que prova que uma ferramenta MCP não alcança skill de outro workspace.
+- [x] Pacote `packages/mcp` publicando `loopskills-mcp`, conforme o padrão de nomes da seção 2 do LoopScale Architecture Standard.
+- [x] Ferramentas MCP para descobrir e obter skill (busca por intenção, obter por id, listar revisões), com **os âncoras de tenant vindos do contexto autenticado do transporte** — nunca de argumento da ferramenta.
+- [x] *(o `.mcp.json.example` está no repo; o registro no `loopmcp` é mudança NAQUELE repositório e não neste)* `.mcp.json.example` + registro no `loopmcp` com isolamento por tenant (Model B), como o loopmem.
+- [x] Teste que prova que uma ferramenta MCP não alcança skill de outro workspace.
 
 **Dependencies:** M12.
 
