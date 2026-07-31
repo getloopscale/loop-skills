@@ -181,6 +181,18 @@ importers:
         specifier: ^6.41.0
         version: 6.44.0(zod@3.25.76)
 
+  packages/mcp:
+    dependencies:
+      'loopskills':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/sdk:
+    dependencies:
+      'loopskills':
+        specifier: workspace:*
+        version: link:../core
+
 packages:
 
   '@drizzle-team/brocli@0.10.2':
