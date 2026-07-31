@@ -3,7 +3,7 @@ import { RetrieveParamsSchema } from 'loopskills/contract';
 import { type Hono } from 'hono';
 
 import { type Logger } from '../logger.js';
-import { type AppEnv } from '../principal-context.js';
+import { type AppEnv, workspaceOf } from '../principal-context.js';
 import { type DispatchingRetriever } from '../providers/retriever-selection.js';
 
 /** Monotonic clock for latency measurement — distinct from the wall-clock in `time/clock.ts`
@@ -15,7 +15,14 @@ interface LatencyClock {
 const monotonicClock: LatencyClock = { now: () => performance.now() };
 
 export interface RetrieveRoutesDeps {
-  readonly retriever: DispatchingRetriever;
+  /**
+   * Fábrica por workspace — NUNCA um retriever pronto.
+   *
+   * O tipo é o que carrega a garantia: sem um `workspaceId` em mãos não há como obter
+   * um retriever, então a rota não consegue buscar "em tudo" nem por descuido. Mesmo
+   * contrato dos `*StoreFor(ws)` vizinhos.
+   */
+  readonly retrieverFor: (workspaceId: string) => DispatchingRetriever;
   readonly logger: Logger;
   readonly clock?: LatencyClock;
 }
@@ -38,12 +45,23 @@ export function registerRetrieveRoutes(app: Hono<AppEnv>, deps: RetrieveRoutesDe
     }
     const { query, top_k, strategy } = parsed.data;
 
+    // O tenant vem do Principal resolvido na fronteira — nunca da query string nem do
+    // corpo, que o cliente controla (M11 DoD #1).
+    const workspaceId = workspaceOf(c);
+
     const start = clock.now();
-    const results = await deps.retriever.retrieve({ query, topK: top_k, strategy });
+    const results = await deps.retrieverFor(workspaceId).retrieve({ query, topK: top_k, strategy });
     const latencyMs = clock.now() - start;
 
     deps.logger.info(
-      { strategy, query_len: query.length, result_count: results.length, top_score: results[0]?.score ?? null, latency_ms: latencyMs },
+      {
+        workspace_id: workspaceId,
+        strategy,
+        query_len: query.length,
+        result_count: results.length,
+        top_score: results[0]?.score ?? null,
+        latency_ms: latencyMs,
+      },
       'retrieve',
     );
     return c.json({ trace_id: `trc_${createId()}`, results }, 200);
