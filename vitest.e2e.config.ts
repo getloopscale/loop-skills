@@ -27,6 +27,7 @@ const coreSrc = fileURLToPath(new URL('./packages/core/src', import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      'loopskills/validators': `${coreSrc}/infrastructure/validators.ts`,
       'loopskills/contract': `${coreSrc}/contract/index.ts`,
       'loopskills/db': `${coreSrc}/infrastructure/db/schema.ts`,
       'loopskills': `${coreSrc}/index.ts`,
