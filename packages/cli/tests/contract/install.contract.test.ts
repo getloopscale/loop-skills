@@ -15,18 +15,38 @@ import { PROVENANCE_FILE, resolveSkillsDir, runInstall, safeSkillDir } from '../
 const ZIP = Buffer.from('conteudo-da-skill');
 const HASH = createHash('sha256').update(ZIP).digest('hex');
 
+/**
+ * O duplo ESPELHA a API real, e este comentário existe porque antes ele não espelhava.
+ *
+ * O stub anterior devolvia `payload_base64` no metadado da revisão — um campo que o servidor
+ * NUNCA produziu. Os testes passavam porque o duplo concordava com a expectativa da CLI, e
+ * contra o registry implantado o comando morria em `Buffer.from(undefined)`. Um duplo que
+ * ninguém confrontou com o servidor não prova integração: prova que ele combina com o cliente.
+ *
+ * Formato REAL, medido em `GET /v1/skills/:id/revisions/:revisionId`:
+ *   { revision_id, skill_id, content_hash, create_time }   ← metadado, SEM bytes
+ * e os bytes na rota separada `…/payload`, como `application/zip`.
+ */
 const responses = (over: Record<string, unknown> = {}) => ({
   skill: { skill_id: 'sk_1', name: 'minha-skill', latest_revision_id: 'rev_1', ...over },
-  revision: { revision_id: 'rev_1', content_hash: HASH, payload_base64: ZIP.toString('base64') },
+  revision: { revision_id: 'rev_1', skill_id: 'sk_1', content_hash: HASH, create_time: '2026-07-31T00:00:00Z' },
 });
 
-const fetchOf = (r: ReturnType<typeof responses>, overrideRevision?: unknown) =>
-  ((url: string) =>
-    Promise.resolve({
+const fetchOf = (r: ReturnType<typeof responses>, overrideRevision?: unknown, payload: Buffer = ZIP) =>
+  ((url: string) => {
+    if (url.endsWith('/payload')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength)),
+      });
+    }
+    return Promise.resolve({
       ok: true,
       status: 200,
       json: () => Promise.resolve(url.includes('/revisions/') ? (overrideRevision ?? r.revision) : r.skill),
-    })) as unknown as typeof globalThis.fetch;
+    });
+  }) as unknown as typeof globalThis.fetch;
 
 const dirs: string[] = [];
 const tmp = async (): Promise<string> => {
@@ -77,7 +97,7 @@ describe('runInstall', () => {
     const lines: string[] = [];
     const code = await runInstall('sk_1', {
       out: (l) => lines.push(l),
-      fetch: fetchOf(responses(), { revision_id: 'rev_1', content_hash: 'hash-que-nao-bate', payload_base64: ZIP.toString('base64') }),
+      fetch: fetchOf(responses(), { revision_id: 'rev_1', skill_id: 'sk_1', content_hash: 'hash-que-nao-bate' }),
       registry: 'https://reg.test',
       skillsDir: root,
       extract: extractStub,
@@ -156,5 +176,30 @@ describe('runInstall', () => {
     // com o `openskills` é por DISCO, porque ele não tem cliente HTTP.
     expect(resolveSkillsDir({})).toBe(join(process.cwd(), '.claude', 'skills'));
     expect(resolveSkillsDir({ global: true })).toMatch(/\.claude[/\\]skills$/);
+  });
+
+  it('RUNTIME loopzero: instala em `.loopzero/skills`, senão o agente LoopZero NÃO VÊ a skill', () => {
+    // MEDIDO em `loopzero-agents` 6.0.0: o pacote descobre skills EXCLUSIVAMENTE em
+    // `.loopzero/skills/<name>/SKILL.md` e NÃO tem uma única referência a `.claude` —
+    // `grep -rlo "\.claude" node_modules/loopzero-agents/dist` devolve vazio.
+    //
+    // O ADR 0005 escolheu `.claude/skills` pelo `openskills`, e a escolha era correta PARA
+    // ELE. O que faltou é que os dois layouts servem consumidores DIFERENTES: no
+    // agent-builder (agente LoopZero real, v0.103.0) as duas pastas coexistem, e a única
+    // skill que o agente carrega vive em `.loopzero/skills/daily-briefing/`.
+    //
+    // Enquanto a CLI só escrevia em `.claude/skills`, uma skill vinda do registry era
+    // INVISÍVEL para todo agente LoopZero — o consumidor que o M7 exige. Não é preferência
+    // de caminho: é a entrega não chegando ao destinatário.
+    expect(resolveSkillsDir({ runtime: 'loopzero' })).toBe(join(process.cwd(), '.loopzero', 'skills'));
+    expect(resolveSkillsDir({ runtime: 'loopzero', global: true })).toMatch(/\.loopzero[/\\]skills$/);
+  });
+
+  it('RUNTIME: `claude` continua sendo o default — o ADR 0005 não é revogado, é completado', () => {
+    expect(resolveSkillsDir({ runtime: 'claude' })).toBe(resolveSkillsDir({}));
+  });
+
+  it('RUNTIME: `--skills-dir` explícito vence o runtime — quem passa caminho manda', () => {
+    expect(resolveSkillsDir({ runtime: 'loopzero', skillsDir: '/tmp/x' })).toBe('/tmp/x');
   });
 });
