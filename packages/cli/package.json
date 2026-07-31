@@ -16,12 +16,14 @@
   "dependencies": {
     "loopskills": "workspace:*",
     "loopskills-api": "workspace:*",
-    "yazl": "^3.3.1"
+    "yazl": "^3.3.1",
+    "yauzl": "^3.3.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/yazl": "^2.4.5",
     "typescript": "^5.4.0",
-    "vitest": "^4.0.0"
+    "vitest": "^4.0.0",
+    "@types/yauzl": "^2.10.3"
   }
 }
