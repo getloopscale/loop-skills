@@ -1,16 +1,35 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 import { createHttpRegistry } from './http-registry.js';
 import { createSkillsMcpServer } from './server.js';
+import { connectStreamableHttp } from './transports/streamable-http.js';
+
+/** Porta padrão do MCP do loopskills — irmã da REST :18087. */
+const DEFAULT_HTTP_PORT = 18097;
+const DEFAULT_HTTP_HOST = '127.0.0.1';
+
+const readFlag = (argv: readonly string[], name: string): string | undefined => {
+  const i = argv.indexOf(name);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
+};
 
 /**
  * O executável do servidor de descoberta (M25).
  *
- * Transporte **stdio**: é como um agente hospeda um servidor MCP local — ele lança o
- * processo e fala pelos descritores padrão. Um transporte HTTP exigiria porta, TLS e um
- * modelo de autenticação próprio; stdio herda o isolamento do processo que o lançou, que é
- * exatamente o que se quer quando o servidor carrega uma credencial.
+ * DOIS TRANSPORTES, e nenhum substitui o outro.
+ *
+ * `--transport stdio` (padrão) é como um agente hospeda um servidor MCP **local**: ele lança
+ * o processo e fala pelos descritores padrão, herdando o isolamento do processo que o lançou.
+ * A credencial é única e vem do ambiente.
+ *
+ * `--transport streamable-http` é o modo **frontado pelo gateway** (`loopmcp`, que
+ * roteia `/mcp/*`). Ali a credencial NÃO vem do ambiente: o gateway cunha uma chave por
+ * inquilino e a injeta como `Authorization: Bearer`, e o ouvinte liga um registry por sessão
+ * a partir dela. Por isso `LOOPSKILLS_AUTH` é exigido só no stdio — no HTTP ele seria pior que
+ * inútil: fixaria todas as sessões num inquilino só.
  *
  * A CREDENCIAL VEM DO AMBIENTE, NUNCA DE ARGUMENTO. Linha de comando aparece em `ps`, em
  * histórico de shell e em log de supervisor; variável de ambiente não. E é ela que fixa o
@@ -21,7 +40,50 @@ import { createSkillsMcpServer } from './server.js';
  * erro de autenticação — e o operador levaria muito mais tempo para descobrir por quê.
  */
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const transporte = readFlag(argv, '--transport') ?? 'stdio';
+  if (transporte !== 'stdio' && transporte !== 'streamable-http') {
+    process.stderr.write(`loopskills mcp: --transport aceita 'stdio' ou 'streamable-http', recebi '${transporte}'\n`);
+    process.exit(2);
+    return;
+  }
+
   const baseUrl = (process.env['LOOPSKILLS_REGISTRY'] ?? '').trim();
+
+  if (transporte === 'streamable-http') {
+    if (baseUrl === '') {
+      process.stderr.write('loopskills mcp: LOOPSKILLS_REGISTRY é obrigatório — sem ele o registry aponta para lugar nenhum.\n');
+      process.exit(2);
+      return;
+    }
+    const host = readFlag(argv, '--host') ?? DEFAULT_HTTP_HOST;
+    const port = Number(readFlag(argv, '--port') ?? DEFAULT_HTTP_PORT);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      process.stderr.write(`loopskills mcp: --port inválido: '${String(readFlag(argv, '--port'))}'\n`);
+      process.exit(2);
+      return;
+    }
+    const certPath = readFlag(argv, '--tls-cert');
+    const keyPath = readFlag(argv, '--tls-key');
+    // Os dois juntos ou nenhum: só o certificado não sobe TLS, e aceitar a metade daria um
+    // ouvinte em texto claro com aparência de configurado.
+    if ((certPath === undefined) !== (keyPath === undefined)) {
+      process.stderr.write('loopskills mcp: --tls-cert e --tls-key vêm juntos ou nenhum dos dois.\n');
+      process.exit(2);
+      return;
+    }
+    const tls =
+      certPath !== undefined && keyPath !== undefined
+        ? { cert: readFileSync(certPath, 'utf8'), key: readFileSync(keyPath, 'utf8') }
+        : undefined;
+
+    const handle = await connectStreamableHttp({ host, port, baseUrl, ...(tls !== undefined ? { tls } : {}) });
+    process.stderr.write(
+      `loopskills mcp: ouvindo em ${tls !== undefined ? 'https' : 'http'}://${host}:${String(handle.port)} → ${baseUrl}\n`,
+    );
+    return;
+  }
+
   const auth = (process.env['LOOPSKILLS_AUTH'] ?? '').trim();
 
   if (baseUrl === '' || auth === '') {
