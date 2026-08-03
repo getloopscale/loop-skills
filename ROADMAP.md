@@ -711,7 +711,17 @@ corpo dela do servidor, sem nada em disco.
 
 - [x] `GET /v1/skills/{id}/instructions` devolve o corpo da revisão corrente da skill escolhida, sob o filtro de inquilino da BUSCA — `minhas OU públicas` (404 cross-tenant, nunca 403). **Não** é o mesmo de `GET /v1/skills/:id`, que é own-only: uma skill pública de outro inquilino dá 404 na leitura por id e 200 aqui. É deliberado — carregar instrução pública é o caso de uso — e está coberto por teste.
 - [x] Recusa com erro tipado (422 `execution_is_local`) quando a skill é `execution: local` — o corpo dela sozinho não serve, e devolvê-lo produziria um agente seguindo passos sem os arquivos.
-- [x] O SDK e o provider LoopZero passam a carregar por esta rota em vez de devolver o texto de indisponibilidade que hoje preenche `instructions`.
+- [x] O SDK e o provider LoopZero carregam por esta rota. **Reescrito em 2026-08-03 (M28 bullet 4)
+      para dizer o que passou a ser verdade, medido:** o texto de indisponibilidade **não foi
+      removido** — virou *fallback*, e é isso que está certo. `toLoopZero`
+      (`packages/sdk/src/remote-skills-manager.ts:60-69`) usa `instructions` quando o corpo veio,
+      e só cai no texto quando ele está vazio; a carga acontece sob demanda, via
+      `loadInstructions`, e uma falha em UMA skill não derruba as outras. Substituir o fallback
+      por string vazia produziria uma skill que o agente carrega e não sabe seguir — pior que
+      dizer "o corpo não veio".
+      **Exercitado ponta a ponta em 2026-08-03** com o `agent-builder` real via MCP:
+      `search_skills` por intenção devolveu a skill certa em 1º e `load_skill` trouxe o corpo do
+      registry, sem passar pelo disco (evidência: `acceptance/evidence/M28-ponte-remota-viva.txt`).
 - [x] Teste HTTP do lado servidor, não só do store — o defeito do `payload_base64` nasceu de uma camada testada sobre outra que ninguém exercitou.
 - [x] Medido contra o serviço no ar (`develop-4bfdf9b`): descobrir devolve `category=Sales execution=remote`; carregar devolve o corpo com `origin=own`; **p50 5,9 ms · p95 12,6 ms **para a CARGA da instrução** (medido 2026-08-01, n=40, no host, contra `develop-50915b6`). A **descoberta** é outra ordem de grandeza: **p50 9,3 s** com o embedder real, porque cada consulta embute a query chamando um serviço externo (n=12, mesma rodada). Os números anteriores estavam atribuídos à operação errada — ou vinham do embedder stub, que não faz chamada externa. Registrado no board como bottleneck** (alvo do M17: 200 ms). Recusas confirmadas: `local` → 422, outro inquilino → 404, sem credencial → 401.
 
