@@ -1,0 +1,31 @@
+# Como a entrega RELEASED deste projeto é alcançada. /cycle-goal recusa armar sem isto.
+#
+# CORREÇÃO 2026-08-03 (segunda): a versão anterior declarava SÓ os 4 pacotes publicáveis.
+# A aceitação do M30 provou que isso é incompleto — 4 dos 5 critérios exercitam ROTAS
+# (`POST /v1/skills:validate` e afins) que vivem em `loopskills-api`, que é
+# `private: true` e nunca vai ao registry. Declarar só a metade publicada deixa a outra
+# metade inexercitável por construção. O erro é meu (dono do kit), e é o mesmo que
+# cometi no loopprompt: escrever o alvo sem verificar onde o código dos critérios vive.
+
+# --- metade PUBLICADA: bibliotecas no registry -----------------------------
+kind = library
+target = loopskills-sdk loopskills-cli loopskills-mcp loopskills
+build = pnpm install --frozen-lockfile && pnpm -r build
+verify = npm view loopskills-cli version
+credentials = NPM_TOKEN
+
+# NPM_TOKEN vive em ~/.npmrc (escopo de usuário, fora do repo). NUNCA escreva o valor
+# aqui nem em arquivo do projeto. Faltando credencial numa execução: PEÇA ao humano.
+
+# --- metade INTERNA: o serviço, que não é publicado ------------------------
+# `loopskills-api` é private=true por decisão. Para ele vale a rota interna do
+# cycle-acceptance § Target kinds: build a partir da TAG DE RELEASE em checkout limpo,
+# executado como o consumidor real o executa — nunca a working tree, nunca `pnpm dev`.
+#
+# internal_target = loopskills-api servido a partir do build da tag
+# internal_build  = git worktree add /tmp/acc-m30 <tag> && cd /tmp/acc-m30 && pnpm install --frozen-lockfile && pnpm -r build && pnpm --filter loopskills-api start
+# internal_deps   = postgres do próprio projeto (docker compose -f docker-compose.yaml up -d);
+#                   loopskills_pgvector responde em 127.0.0.1:5432 (user/db: loopskills)
+#
+# A distinção que importa não é publicado vs privado — é O ARTEFATO vs A ÁRVORE DE
+# TRABALHO. Um build da tag reproduz o que o consumidor recebe; `pnpm dev` não.
