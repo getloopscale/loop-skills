@@ -9,6 +9,7 @@ ao [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **loopskills:** `POST /v1/skills:validate` — valida uma skill **sem publicá-la**. Mesmo pipeline de ingestão das rotas de escrita, mesma recusa tipada, zero efeito colateral. Escopo de leitura: conferir um payload não exige permissão de escrita (#M30)
 - **loopskills:** o diagnóstico da validação chega ao autor — `POST /v1/skills` e `PATCH` passam a responder `message`, `field` e `line` além do `error`, em vez de só um código. Campos **acrescentados**, nunca renomeados: quem já lê `error` continua funcionando (#M30)
 - **loopskills:** erro de frontmatter passa a dizer **onde** — `field` e `line` como dados, além de `{code, message}`. Um editor consegue posicionar o cursor sem fazer regex na mensagem (#M30)
 - Roadmap amended: added M30 A API da autoria: validar sem publicar, publicar sem empacotar (`/roadmap-feature skills-authoring-api`)
