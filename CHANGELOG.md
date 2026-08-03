@@ -9,6 +9,8 @@ ao [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **loopskills:** a busca passa a dizer **de qual perna veio cada resultado**. `GET /v1/skills:retrieve` devolve, por resultado, `matched` — quais pernas casaram (`vector` / `keyword`) e a posição em cada uma. Um score fundido sozinho não distingue "achou porque as palavras batem" de "achou porque entendeu", e essa é a diferença que o produto vende. Campo **aditivo e opcional**: nenhum consumidor existente quebra (#M31)
+- **loopskills:** a listagem distingue **publicada** de **achável**. `GET /v1/skills` passa a devolver `embedded` — se a revisão vigente tem embedding — e `visibility`, que era escrito desde o M14 e nunca devolvido, de modo que quem mudava não tinha como conferir. Uma skill sem embedding é invisível à busca semântica, e o painel a mostrava idêntica a uma indexada (#M31)
 - Roadmap amended: added M31 As jornadas completas, no nível do contrato de design (`/roadmap-feature skills-journeys-sota`)
 - **loopskills:** zona de estudo restaurada para o DISCOVER do M31 — o catálogo declarava 9 peers `cloned` e o disco tinha zero (symlink pendurado; a zona é gitignored por contrato). Restaurados 4 dos 9, os que servem às perguntas do milestone, com as decisões de licença já registradas no catálogo: [`agentskills/agentskills`](https://github.com/agentskills/agentskills) (Apache-2.0), [`aurelio-labs/semantic-router`](https://github.com/aurelio-labs/semantic-router) (MIT), [`agentic-community/mcp-gateway-registry`](https://github.com/agentic-community/mcp-gateway-registry) (Apache-2.0) e [`IBM/mcp-context-forge`](https://github.com/IBM/mcp-context-forge) (Apache-2.0). Material de estudo, não versionado e nunca copiado — ver `rules/reference-provenance.md` (#125)
 
