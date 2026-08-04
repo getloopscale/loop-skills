@@ -19,6 +19,8 @@ ao [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- **loopskills:** a imagem de runtime deixa de carregar `npm`, `yarn` e `corepack`. O gate Trivy reprovou a v0.14.0 com duas CVEs **HIGH** — `brace-expansion` (CVE-2026-69152) e `ip-address` (CVE-2026-69192) — que **não vêm do nosso lockfile** (ele resolve 5.0.6 e 10.3.1), e sim do npm embutido na imagem base, em `/usr/local/lib/node_modules/npm/`. Nada em runtime invoca gerenciador de pacote: o CMD é `node`, o healthcheck é `node -e`, e as dependências chegam prontas de outro estágio. Remover é o fix — um `.trivyignore` deixaria o binário vulnerável dentro da imagem que roda em produção. Medido depois: `trivy --severity HIGH,CRITICAL --exit-code 1` sai **0** (#M35)
+
 ## [0.14.0] - 2026-08-04
 
 ### Added
