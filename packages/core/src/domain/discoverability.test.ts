@@ -24,7 +24,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Conversor',
       description: 'converte',
-      hasEmbedding: true,
+      revisao: { publicada: true, temVetor: true },
       vizinhas: semVizinhas,
     });
 
@@ -40,7 +40,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Converter moeda',
       description: 'Converte moeda estrangeira para reais usando a cotação de fechamento do dia.',
-      hasEmbedding: true,
+      revisao: { publicada: true, temVetor: true },
       vizinhas: semVizinhas,
     });
 
@@ -51,7 +51,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Converter moeda',
       description: 'Converte moeda estrangeira para reais usando a cotação de fechamento do dia.',
-      hasEmbedding: false,
+      revisao: { publicada: true, temVetor: false },
       vizinhas: semVizinhas,
     });
 
@@ -63,7 +63,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Converter moeda',
       description: 'Converte moeda estrangeira para reais usando a cotação do dia.',
-      hasEmbedding: true,
+      revisao: { publicada: true, temVetor: true },
       vizinhas: [{ skillId: 'sk_cambio_v1', similaridade: 0.94 }],
     });
 
@@ -75,7 +75,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Converter moeda',
       description: 'Converte moeda estrangeira para reais usando a cotação do dia.',
-      hasEmbedding: true,
+      revisao: { publicada: true, temVetor: true },
       vizinhas: [{ skillId: 'sk_outra', similaridade: 0.31 }],
     });
 
@@ -86,7 +86,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'Converter moeda',
       description: 'Converte moeda estrangeira para reais usando a cotação de fechamento do dia.',
-      hasEmbedding: true,
+      revisao: { publicada: true, temVetor: true },
       vizinhas: semVizinhas,
     });
 
@@ -98,7 +98,7 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const d = diagnosticarDescobribilidade({
       name: 'x',
       description: 'converte',
-      hasEmbedding: false,
+      revisao: { publicada: true, temVetor: false },
       vizinhas: semVizinhas,
     });
 
@@ -112,11 +112,80 @@ describe('diagnosticarDescobribilidade — a causa, não só o número', () => {
     const entrada = {
       name: 'x',
       description: 'converte',
-      hasEmbedding: false,
+      revisao: { publicada: true, temVetor: false },
       vizinhas: [{ skillId: 'sk_a', similaridade: 0.95 }],
     };
     expect(diagnosticarDescobribilidade(entrada).causes).toEqual(
       diagnosticarDescobribilidade(entrada).causes,
     );
+  });
+});
+
+describe('rascunho ainda não publicado — loopskills#144', () => {
+  // O diagnóstico do M34 roda no momento da AUTORIA, antes de publicar. Nesse contexto a skill
+  // ainda não tem revisão, logo não tem vetor — por definição, não por defeito.
+  //
+  // MEDIDO no app-dev em 2026-08-04: a tela mandava `has_embedding: false` fixo e o diagnóstico
+  // respondia `causes: ["no_embedding"]` com o conselho *"Republique para gerar o vetor"* —
+  // instrução impossível para algo que nunca foi publicado.
+  //
+  // Pior que o conselho inútil: `no_embedding` sempre disparava e DOMINAVA o veredito, encobrindo
+  // as causas que o autor de fato poderia corrigir antes de publicar — descrição genérica e
+  // colisão com uma vizinha. A pergunta que ele fez ("minha descrição está boa?") ficava sem
+  // resposta, soterrada por um fato estrutural sobre o qual ele nada pode fazer naquele momento.
+
+  const rascunho = {
+    name: 'Converter moeda',
+    description: 'Converte moeda estrangeira para reais usando a cotação do dia, com a taxa oficial.',
+    revisao: { publicada: false } as const,
+  };
+
+  it('rascunho NÃO acusa falta de vetor — ele não tem revisão para ter vetor', () => {
+    const d = diagnosticarDescobribilidade({ ...rascunho, vizinhas: [] });
+    expect(d.causes).not.toContain(DISCOVERABILITY_CAUSES.NO_EMBEDDING);
+    expect(d.discoverable).toBe(true);
+  });
+
+  it('rascunho AINDA acusa o que o autor pode corrigir agora', () => {
+    // O ponto inteiro da correção: as causas acionáveis não podem ser encobertas.
+    const d = diagnosticarDescobribilidade({
+      ...rascunho,
+      description: 'Converte moeda.',
+      vizinhas: [{ skillId: 'sk_cambio_v1', similaridade: 0.95 }],
+    });
+    expect(d.causes).toContain(DISCOVERABILITY_CAUSES.DESCRIPTION_TOO_GENERIC);
+    expect(d.causes).toContain(DISCOVERABILITY_CAUSES.COLLIDES_WITH_SIBLING);
+    expect(d.causes).not.toContain(DISCOVERABILITY_CAUSES.NO_EMBEDDING);
+  });
+
+  it('skill PUBLICADA sem vetor continua acusando — ali o achado é real', () => {
+    // O contraste que prova que a correção não desligou o detector: para uma revisão publicada,
+    // faltar vetor é um defeito de ingestão e o autor PODE agir (republicar, investigar).
+    const d = diagnosticarDescobribilidade({
+      name: rascunho.name,
+      description: rascunho.description,
+      revisao: { publicada: true, temVetor: false },
+      vizinhas: [],
+    });
+    expect(d.causes).toContain(DISCOVERABILITY_CAUSES.NO_EMBEDDING);
+  });
+
+  it('publicada COM vetor não acusa nada', () => {
+    const d = diagnosticarDescobribilidade({
+      name: rascunho.name,
+      description: rascunho.description,
+      revisao: { publicada: true, temVetor: true },
+      vizinhas: [],
+    });
+    expect(d.causes).toEqual([]);
+    expect(d.discoverable).toBe(true);
+  });
+
+  it('o hint do rascunho fala de PUBLICAR, não de republicar', () => {
+    // Um rascunho com tudo certo ainda não é achável — porque não existe. Dizer "descobrível"
+    // sem ressalva afirmaria algo falso sobre o presente.
+    const d = diagnosticarDescobribilidade({ ...rascunho, vizinhas: [] });
+    expect(d.hints.join(' ')).toMatch(/publicar/i);
+    expect(d.hints.join(' ')).not.toMatch(/republique/i);
   });
 });
