@@ -1,6 +1,6 @@
 ---
 slug: skill-upload-zip
-verdict: PENDING
+verdict: ACCEPTED_WITH_CAVEATS
 target: https://app-dev.getloopscale.com/skills/new
 date: 2026-08-04
 ---
@@ -14,63 +14,69 @@ temnha scripts python, bash etc. Precisamos ter essa possibilidade."*
 
 | Camada | Estado medido |
 |---|---|
-| Registro (`loopskills`) | `POST /v1/skills` aceita `zippedFilesystem` (zip em base64) desde o M12; `DEFAULT_MAX_BODY_BYTES = 35 * 1024 * 1024` |
-| CLI (`packages/cli/src/commands/publish.ts`) | publica pela árvore, com `payloadValidator` + `secretScanner` |
-| BFF (`loop-console/internal/routes/skills_dashboard.go:500-511`) | struct com `SkillID`/`SkillMd` apenas; `io.LimitReader(r.Body, 1<<20)` |
-| Tela (`dashboard/src/pages/skills/authoring.tsx`) | um `<textarea>` |
+| Registro (`loopskills`) | `POST /v1/skills` aceita `zippedFilesystem` desde o M12; `DEFAULT_MAX_BODY_BYTES = 35 MB` |
+| CLI | publica pela árvore, com `payloadValidator` + `secretScanner` |
+| BFF (`skills_dashboard.go:500-511`) | struct só com `SkillID`/`SkillMd`; `io.LimitReader(r.Body, 1<<20)` |
+| Tela (`authoring.tsx`) | um `<textarea>` |
 
-**A assimetria era da superfície, não do contrato.** Publicar uma skill com script era possível há
-milestones — mas só por terminal.
+**A assimetria era da superfície, não do contrato.** Publicar skill com script era possível há
+milestones — só por terminal.
 
-## Escopo escolhido, e por quê
+## Validação por clique — app-dev, `git_sha=3a809d75`
 
-Upload de um **`.zip` já montado**, reusando `zippedFilesystem`. Compor arquivos na tela seria um
-mini-IDE que ninguém pediu — a escada da parcimônia para no primeiro degrau que resolve a
-necessidade (`rules/parsimony-ladder.md`).
+Confirmado que o alvo é o artefato liberado: `GET /v1/version` → `3a809d759523906f201c70dfc201047790329e14`,
+o merge do PR #443.
 
-## Três defeitos encontrados no caminho
+| # | Critério | Resultado | Evidência |
+|---|---|---|---|
+| 1 | O caminho é descobrível na tela | **passou** | card `Skill with scripts` visível ao chegar por clique no menu |
+| 2 | Arquivo errado é recusado com instrução | **passou** | `SKILL.md` solto → *"is not a .zip. Zip the skill folder — SKILL.md at its root…"* |
+| 3 | Zip real com script publica | **passou** | `op_xnlcwlfavn4o3dnewseiutn9` → `ACTIVE` |
+| 4 | A árvore chega inteira ao registro | **passou** | a skill entrou como `converter-cotacao` (nome lido do frontmatter **dentro do zip**), `Execution: LOCAL`, e a tela diz *"ships a script"* |
+| 5 | Recusa do registro chega à tela com a razão | **passou** | primeiro envio recusado: *"payload contains executable script(s); declare `execution: local` in the frontmatter"* |
+| 6 | Segredo no zip é recusado | **passou** | credencial de formato realista → *"secret detected in 1 location(s)"* |
 
-1. **Markdown + zip no mesmo corpo eram ACEITOS (202).** O registro prioriza `skillMd`
-   (`handlers/skills.ts:286-289`) e descartaria o zip **em silêncio**: a skill entraria no acervo
-   sem os scripts, sem erro algum. Mais um verde afirmando um sucesso que não existe — o padrão
-   que este ciclo já pagou oito vezes. Fechado com recusa na fronteira (Regra 8, fail-fast).
-2. **Teto de 1 MiB no BFF.** Não produzia recusa clara: o JSON chegava **truncado** ao decoder, que
-   errava sintaxe, e a tela dizia *"informe o identificador e o conteúdo"* — culpando o autor por um
-   limite nosso, não escrito em lugar nenhum.
-3. **Treze mensagens de recusa em português no BFF Go.** Minha afirmação anterior de *"zero
-   português na UI"* estava **incompleta**: a varredura cobriu o que a tela renderiza dela mesma e
-   nunca olhou Go.
+O critério 5 é a prova mais forte de que o zip **não foi truncado nem ignorado**: o registro o abriu,
+leu o frontmatter, encontrou `scripts/convert.py`, e recusou por uma regra sobre o conteúdo.
 
-## Discriminância (mutação → reprova → restaura)
+### Falso negativo discriminado, não reportado como falha
 
-| Mutação | Teste que reprovou |
-|---|---|
-| `maxCorpoAutoria` de volta a `1 << 20` | `TestCreate_zipGrandeNaoEDecapitadoPeloTetoDeCorpo` |
-| priorizar markdown em vez de recusar o par | `TestCreate_zipEMarkdownJuntosERecusado` + o de zip grande |
+A primeira tentativa do critério 6 usou `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY` — a chave de
+**exemplo da documentação AWS** — e a skill **publicou**. Antes de chamar isso de falha de
+segurança, repeti com uma credencial de formato realista gerada aleatoriamente: recusada. O
+secretlint tem allowlist para exemplos públicos conhecidos; o scanner funciona. A skill publicada
+por engano foi apagada pela tela (`acc-upload-zip-vazada`).
 
-Restaurado, `go test -count=1` verde nos dois pacotes.
+Discriminar antes de acusar é o que separou "scanner quebrado" de "scanner ignora exemplo conhecido,
+por desenho".
 
-## O que a tela declara que NÃO faz
+## Caveats — três defeitos encontrados NA validação, corrigidos no PR #444
 
-Um zip **não** é validado antes de publicar — `:validate` recebe markdown. A tela diz isso em vez
-de calar: o registro confere a estrutura na ingestão e a falha aparece no acompanhamento da
-operação. Afirmar "validado" ali seria descrever uma verificação que ninguém fez.
+Nenhum foi encontrado por teste. Todos apareceram usando a tela.
+
+1. **Painel de publicação preso.** Após publicar, `Publish` ficava desabilitado para sempre e o link
+   *"View the skill"* usava o identificador **do campo**, não o publicado — trocar o identificador
+   gerava link para skill inexistente ao lado de um "Done" verde da operação anterior.
+2. **Rotas em português** (`/skills/nova`, `/skills/catalogo`, `/skills/descoberta`) num produto que
+   o dono pediu 100% em inglês. Traduzidas, com redirect das antigas.
+3. **Rótulo `"Sucessora (opcional)"`** — escapou da tradução; só aparece depois de rolar o detalhe.
+
+Por isso o veredito é `ACCEPTED_WITH_CAVEATS` e não `ACCEPTED`: a capacidade pedida funciona
+ponta a ponta e está provada, mas o caminho tinha defeitos reais que a validação expôs.
 
 ## Evidência de teste
 
 - `go test -count=1 ./internal/routes/ ./internal/skills/` — verde
 - `npx vitest run` — 2516 passed / 8 skipped
-- `npx playwright test e2e/skills-journey.spec.ts` — 31 passed
-- `skill-upload.test.ts` — 10 testes da lógica pura, fora do React
+- `npx playwright test e2e/skills-journey.spec.ts` — 35 passed
+- Discriminância por mutação em ambos os PRs (teto de corpo, priorização markdown/zip, redirect)
 
-**Flakiness observada, não resolvida:** uma execução da suíte e2e falhou no M26 (que não toca nada
-deste trabalho) logo após os 2516 testes vitest, sob carga. Não reproduzida em 8 execuções
-seguintes. Registrado por honestidade, não fechado.
+**Flakiness ambiental, observada e não resolvida:** execuções da suíte e2e completa falharam em
+conjuntos **diferentes** (`recovery`, `observability`, `M26`), nenhuma em skills, todas passando
+isoladas. Conjunto variável indica contenção sob paralelismo local. Registrado, não fechado.
 
-## Pendente para o veredito
+## Artefatos vivos
 
-`verdict: PENDING` até a validação por clique no app-dev: escolher um `.zip` real de uma skill com
-script Python, publicar, e ver a operação chegar a `ACTIVE` com os arquivos no acervo. Enquanto
-isso não acontecer, isto é código que passa em teste — não entrega verificada.
-
-- PR: https://github.com/getloopscale/loop-console/pull/443
+- Skill `acc-upload-zip-cambio` (`converter-cotacao`) permanece no acervo do app-dev como evidência.
+- PRs: [#443](https://github.com/getloopscale/loop-console/pull/443) (capacidade),
+  [#444](https://github.com/getloopscale/loop-console/pull/444) (defeitos da validação)
