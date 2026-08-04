@@ -1,0 +1,237 @@
+agent: review-m32-skill-lifecycle-domain-api-design
+review_target: 3b85e5f..HEAD for plan m32-skill-lifecycle
+domain: api-design
+domain_specific_patterns_checked:
+  - "endpoint shape vs plan/ROADMAP contract section (PUT /v1/skills/:id/lifecycle)"
+  - "HTTP status-code correctness (200/400/403/404; 422 considered)"
+  - "typed + field-named error bodies (CLAUDE.md § 'Mensagem de erro escrita para o terminal')"
+  - "error response shape consistency across sibling routes (visibility, channels, retrieve)"
+  - "read-contract completeness — new fields reaching GET / SDK / MCP / CLI (ROADMAP M32 DoD #4)"
+  - "backward compatibility of a default-behavior change on an existing endpoint"
+  - "query-param coercion strictness (boolean flags) at the trust boundary"
+  - "authorization parity with sibling curation routes (requireRole admin)"
+
+findings:
+  - id: F-dom-1
+    severity: BLOCKER
+    file: packages/api/src/server/store/skills-store.ts
+    line: 9
+    plan_ref: "Coverage Matrix #4 e #6 — 'Motivo e sucessora no contrato até SDK/MCP/CLI' / 'Campos aditivos no GET' (T5.1)"
+    domain_anchor: "ROADMAP.md § M32 DoD bullet 4 — 'Motivo e sucessora viajam no contrato… Os dois chegam a SDK, MCP e CLI — não só ao painel, senão o agente segue instrução descontinuada sem saber'"
+    summary: >
+      Nenhum contrato de LEITURA devolve `lifecycle`, `deprecation_reason` ou `superseded_by`.
+      `SkillView` (a forma de GET /v1/skills e GET /v1/skills/:id) não declara os campos, `toView()`
+      não os mapeia, `liveColumns` não os seleciona, e os itens de `:retrieve` também não os
+      carregam. O único lugar onde os três aparecem numa resposta é o eco do próprio PUT — que só
+      quem acabou de escrever recebe. A Coverage Matrix declara o item 6 coberto por T5.1; medido,
+      T5.1 entregou apenas a rota de ESCRITA.
+    evidence: |
+      # SkillView — 19 campos, nenhum de ciclo de vida (skills-store.ts:9-32)
+      export interface SkillView {
+        readonly skill_id: string; readonly name: string; readonly description: string;
+        readonly state: string; readonly latest_revision_id: string | null;
+        readonly category?: string; readonly execution?: string;
+        readonly visibility: string; readonly embedded: boolean;
+        readonly create_time: string; readonly update_time: string;
+      }   # <-- sem lifecycle / deprecation_reason / superseded_by
+
+      # medido no repo, em 3b85e5f..HEAD:
+      $ grep -rn "lifecycle" packages/api/src --include-like *.ts | grep -v test
+      retrieve.ts:69,89   (filtro de ENTRADA)
+      lifecycle.ts:22..142 (rota de ESCRITA)
+      app.ts:27,249       (wiring)
+      # nenhuma ocorrência em store/skills-store.ts, nem em handlers/skills.ts
+
+      $ grep -rln "lifecycle" packages/sdk/src packages/mcp/src packages/cli/src
+      (vazio)
+    recommended_action: >
+      Acrescentar `lifecycle`, `deprecation_reason` e `superseded_by` a `SkillView`,
+      a `liveColumns`/`toView()` e ao item de resultado de `:retrieve` (aditivos, `null`/ausente
+      quando não deprecada), e propagar ao SDK/MCP/CLI. Enquanto isso não existir, a DoD #4 do M32
+      não está satisfeita e a tela do M33 não terá o que renderizar — o item 6 da Coverage Matrix
+      deve ser corrigido de 'coberto' para 'pendente' em vez de mantido como 6/6.
+
+  - id: F-dom-2
+    severity: HIGH
+    file: CHANGELOG.md
+    line: 13
+    plan_ref: "Coverage Matrix #3 — 'opt-in entregue antes de o default mudar'; Risco #2 do M32 (severidade ALTA)"
+    domain_anchor: "ROADMAP.md § M32 DoD bullet 3 — 'a mudança de comportamento é anunciada ANTES de virar default'; cycle-release.md § Bump-level derivation"
+    summary: >
+      A mudança de comportamento de `GET /v1/skills:retrieve` (o default deixa de devolver
+      draft/deprecated/disabled) foi registrada sob `### Added`, não sob `### Changed`, e sem o
+      prefixo `BREAKING:`. Como `cycle-release` deriva o bump exatamente dessas seções, esta
+      entrega sai como **minor** — um consumidor que hoje recebe N resultados passará a receber
+      menos, sem sinal de versão, sem deprecation notice e sem janela. A mitigação registrada no
+      plano ('opt-in entregue junto') endereça a CAPACIDADE, não o AVISO: opt-in e novo default
+      chegam no mesmo commit, então não houve o período de anúncio que a DoD exige.
+    evidence: |
+      CHANGELOG.md:13 (seção "### Added")
+      - **loopskills:** a busca esconde rascunho, descontinuada e desabilitada **por padrão**,
+        com opt-in por eixo (`include_draft`, `include_deprecated`, `include_disabled`) …
+
+      rules/cycle-release.md § Bump-level derivation:
+        `minor` — `[Unreleased] § Added` is non-empty AND no major triggers.
+        `major` — … any `[Unreleased] § Changed` entry begins with `BREAKING:`.
+    recommended_action: >
+      Mover a entrada para `### Changed` com prefixo `BREAKING:` (ou registrar um ADR que assuma
+      explicitamente o risco e justifique o minor), e declarar no CHANGELOG a forma de restaurar o
+      comportamento anterior (`include_draft=true&include_deprecated=true&include_disabled=true`).
+      Se a intenção era realmente 'anunciar antes', o default seguro deveria vir num release
+      posterior ao que entrega as flags.
+
+  - id: F-dom-3
+    severity: MEDIUM
+    file: packages/api/src/server/handlers/lifecycle.ts
+    line: 55
+    plan_ref: "T5.1 — 'erro tipado'"
+    domain_anchor: "CLAUDE.md (loopskills) § 'erro tipado é contrato — code estável para a máquina decidir, message legível por um humano'; rules/error-handling.md § 2"
+    summary: >
+      O mesmo código de erro `invalid_request` carrega `details` com DOIS tipos diferentes na
+      mesma API. Em `lifecycle.ts` (5 ocorrências) `details` é uma **string**; em `retrieve.ts:63`
+      é o **objeto** `zod.flatten()`; em `visibility.ts:35` é string mas sem `field`. Um cliente
+      que ramifica em `error === 'invalid_request'` não consegue tratar `details` uniformemente —
+      terá de inspecionar o tipo em runtime, que é exatamente o 'mesmo dado em dois formatos'
+      que o CLAUDE.md deste repositório aponta como defeito de backend que chega como defeito de
+      tela.
+    evidence: |
+      lifecycle.ts:55   { error: 'invalid_request', field: 'lifecycle',      details: <string> }
+      lifecycle.ts:77   { error: 'invalid_request', field: 'reason',         details: <string> }
+      lifecycle.ts:103  { error: 'invalid_request', field: 'superseded_by',  details: <string> }
+      retrieve.ts:63    { error: 'invalid_request',                          details: parsed.error.flatten() }  # objeto
+      visibility.ts:35  { error: 'invalid_request',                          details: <string> }                # sem field
+    recommended_action: >
+      Fixar uma forma única para `invalid_request` — sugestão: `{ error, field, message }` com
+      `message` sempre string e, quando houver múltiplos campos, `errors: [{field, message}]`.
+      O `field` novo do lifecycle é a melhoria certa; falta retropropagá-lo a `visibility` e
+      normalizar o `details` do `retrieve` (hoje o consumidor não recebe nome de campo utilizável).
+
+  - id: F-dom-4
+    severity: MEDIUM
+    file: packages/api/src/server/auth/require-role.ts
+    line: 32
+    plan_ref: "T5.1 § Deep Dives — 'Negative case: sem escopo de escrita → 403 com o texto do serviço nomeando o escopo'"
+    domain_anchor: "CLAUDE.md (loopskills) § 'Mensagem de erro escrita para o terminal' — code estável + message legível por um humano que não sabe que existe CLI"
+    summary: >
+      O 403 da rota nova é `{ error: 'forbidden' }` e nada mais. O plano pedia explicitamente que o
+      403 nomeasse o requisito, e o operador que recebe este corpo não distingue três causas
+      diferentes: não é membro do workspace, é membro mas não é `admin`, ou usa uma credencial de
+      workspace sem `userId`. Nenhum teste de integração da fase cobre o 403, então a lacuna não
+      aparece como falha.
+    evidence: |
+      require-role.ts:32  if (principal.userId === null) return c.json({ error: 'forbidden' }, 403);
+      require-role.ts:35  if (role === null || !roleSatisfies(role, min)) return c.json({ error: 'forbidden' }, 403);
+
+      # asserções do teste do endpoint (m32-lifecycle-endpoint.integration.test.ts)
+      $ grep -n "expect(res.status" …/m32-lifecycle-endpoint.integration.test.ts
+      65:  expect(res.status).toBe(200);
+      127: expect(res.status).toBe(400);
+      # nenhum 403, nenhum 404, nenhuma asserção sobre `field`
+    recommended_action: >
+      Acrescentar `required_role: 'admin'` (e uma `message` legível) ao corpo do 403 emitido por
+      `requireRole`, e cobrir 403 + 404 + o `field` de cada 400 no teste de integração — o contrato
+      de erro que nenhum teste assevera regride em silêncio.
+
+  - id: F-dom-5
+    severity: LOW
+    file: packages/api/src/server/handlers/lifecycle.ts
+    line: 103
+    plan_ref: "T5.1 § Deep Dives — 'supersededBy apontando para skill inexistente ou para si mesma → erro tipado'"
+    domain_anchor: "rules/error-handling.md § 3 — validar na entrada, falhar claro"
+    summary: >
+      A ordem das validações produz o status errado no cruzamento dos dois casos: a existência da
+      SUCESSORA é verificada antes da existência da skill ALVO. Um `PUT /v1/skills/inexistente/lifecycle`
+      com `superseded_by` também inexistente responde `400 successor skill not found` em vez de
+      `404 not_found` — o cliente corrige o campo errado. `400` (em vez de `404`/`422`) para um
+      recurso referenciado no corpo é defensável e consistente com o resto da API; o problema aqui
+      é só a precedência.
+    evidence: |
+      lifecycle.ts:96-105   # checa a sucessora …
+        if (sucessora.length === 0) return c.json({ error:'invalid_request', field:'superseded_by', … }, 400);
+      lifecycle.ts:107-126  # … e só DEPOIS descobre que a própria skill não existe
+        if (res.length === 0) return c.json({ error: 'not_found' }, 404);
+    recommended_action: >
+      Verificar a existência da skill alvo (no workspace do ator) antes de validar `superseded_by`,
+      ou emitir 404 quando ambos falharem. Uma linha de ordem, sem custo de consulta adicional se
+      reaproveitada no `update … returning`.
+
+  - id: F-dom-6
+    severity: LOW
+    file: packages/api/src/server/handlers/lifecycle.ts
+    line: 96
+    plan_ref: "T5.1 — validação da sucessora"
+    domain_anchor: "packages/api/src/server/store/skills-store.ts:100-103 — 'a união minhas + públicas', a mesma cláusula da busca"
+    summary: >
+      A busca da sucessora filtra só por `workspaceId` do ator, enquanto todo o modelo de LEITURA
+      deste registro (`getView`, `getInstructions`, `:retrieve`, `provenance`) opera sobre a união
+      `minhas + públicas`. Consequência: depreciar uma skill apontando para uma sucessora **pública
+      de outro workspace** — exatamente o caso que o catálogo público do M14 existe para viabilizar —
+      é recusado com `successor skill not found`, uma mensagem que afirma inexistência sobre algo que
+      o consumidor consegue resolver e carregar. Pode ser deliberado, mas não está registrado em
+      nenhum ADR nem comentário.
+    evidence: |
+      lifecycle.ts:96-100
+        .where(and(eq(skills.workspaceId, actor.workspaceId), eq(skills.skillId, supersededBy)))
+
+      skills-store.ts:355 (leitura, para comparação)
+        or(eq(skills.workspaceId, workspaceId), eq(skills.visibility, 'public'))
+    recommended_action: >
+      Decidir explicitamente: ou alinhar o predicado à união `minhas + públicas` (coerente com o
+      que o ponteiro precisa poder resolver), ou registrar em comentário/ADR que a sucessora é
+      deliberadamente intra-workspace e ajustar a mensagem para dizer isso ('successor must be a
+      skill in this workspace') em vez de 'not found'.
+
+  - id: F-dom-7
+    severity: LOW
+    file: packages/core/src/contract/index.ts
+    line: 112
+    plan_ref: "T4.1 — três flags de opt-in"
+    domain_anchor: "rules/architecture.md § validação na fronteira; rules/testing.md § 4.1 (edge vs negative case)"
+    summary: >
+      O enum `['true','false','1','0']` é a escolha certa contra a armadilha do `z.coerce.boolean()`
+      (documentada no próprio comentário), mas recusa com 400 dois casos que clientes produzem sem
+      querer: a flag **sem valor** (`?include_draft`, que o Hono entrega como `''`) e variações de
+      caixa (`True`, `TRUE`). Nenhum é 'lixo' no sentido do comentário — são formas comuns de
+      montar query string, e o consumidor recebe 400 numa flag que ele acreditava estar ligando.
+      É estritude legítima, mas não documentada e não coberta por teste negativo nomeando a forma
+      recusada.
+    evidence: |
+      contract/index.ts:112-115
+        const BooleanFlagSchema = z.enum(['true','false','1','0']).optional()
+          .transform((v) => v === 'true' || v === '1');
+      # `?include_draft`      -> c.req.query() devolve ''  -> '' ∉ enum -> 400
+      # `?include_draft=True` -> 'True' ∉ enum             -> 400
+    recommended_action: >
+      Aceitar `''` como `true` (semântica usual de flag presente) OU normalizar caixa antes do enum
+      (`z.preprocess(v => String(v).toLowerCase(), …)`), e adicionar um teste negativo que asseve o
+      400 e a forma exata do erro para um valor realmente inválido (`talvez`).
+
+  - id: F-dom-8
+    severity: INFO
+    file: packages/api/src/server/handlers/lifecycle.ts
+    line: 45
+    plan_ref: "T5.1 — 'PUT /v1/skills/:id/lifecycle'"
+    domain_anchor: "packages/api/src/server/handlers/visibility.ts:31 — PUT /v1/skills/:id/visibility (rota irmã de curadoria)"
+    summary: >
+      Resposta explícita à pergunta do escopo: **PUT é o verbo correto aqui, PATCH não seria**. A
+      operação substitui o subrecurso `lifecycle` por INTEIRO — o corpo declara o estado final e os
+      campos não enviados são limpos (`deprecationReason`/`supersededBy` viram `null` ao sair de
+      `deprecated`), o que é semântica de substituição e é idempotente. PATCH sinalizaria merge
+      parcial e induziria o consumidor a acreditar que omitir `superseded_by` preserva o valor
+      anterior, quando ele é apagado. A escolha também é consistente com `PUT .../visibility`, que
+      tem a mesma forma (subrecurso de curadoria, mesmo `requireRole('admin')`, mesmo 404 de
+      não-enumeração). Sem defeito.
+    evidence: |
+      lifecycle.ts:110-120
+        .set({ lifecycle: alvo,
+               deprecationReason: deprecando ? reason : null,      # limpa -> substituição
+               supersededBy: deprecando && supersededBy ? supersededBy : null,
+               updateTime: new Date() })
+      visibility.ts:31  app.put('/v1/skills/:id/visibility', adminOnly, …)   # mesma forma
+    recommended_action: >
+      Nenhuma. Manter PUT. Documentar no OpenAPI/README (quando existir) que campos omitidos são
+      LIMPOS, não preservados — é a única armadilha de leitura do verbo.
+
+notes:
+  - "A definição do agente pede o arquivo em `findings/domain-api-design.yml`; a instrução de spawn pediu `.yaml`. Escrito como `.yaml` (o diretório estava vazio, sem convenção prévia)."
+  - "Não foi encontrada especificação OpenAPI neste repositório (só dentro de knowledge-base/references/, zona read-only) — portanto não há contrato publicado para conferir contra a rota nova, e não há finding de 'spec desatualizada'."
