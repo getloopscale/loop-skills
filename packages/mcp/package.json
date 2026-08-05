@@ -1,7 +1,7 @@
 {
   "name": "loopskills-mcp",
   "version": "0.3.0",
-  "description": "Servidor MCP do loopskills — descoberta e carga de skills por agentes (stdio e streamable-HTTP).",
+  "description": "MCP server for loopskills \u2014 skill discovery and loading for agents (stdio and streamable-HTTP).",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
