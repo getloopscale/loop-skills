@@ -12,14 +12,28 @@
 # do loopmem teria sido cargo cult (ADR-M10-2 do plano).
 name: CI
 
-# GATILHOS: PR para `develop`/`main`, mais push em `develop`.
+# GATILHOS: PR para `develop`/`main`, e `workflow_call` como gate encadeado do `publish`.
 #
-# POR QUE OS DOIS, e não um: o gate de PR mata o defeito antes de entrar no trunk; o de push
-# pós-merge pega o que só existe DEPOIS do merge — dois PRs verdes isoladamente que se
-# quebram juntos (conflito semântico). Escopos diferentes, não redundância.
+# NO `push` trigger. A commit on `workspace` does NOT start a pipeline — owner's decision on
+# 2026-08-08, applied across every repo in the umbrella. Post-merge coverage on `develop` still
+# exists, but it comes from `publish.yml`, which calls this file through `workflow_call`.
 on:
   # Invocado por publish.yml como gate encadeado, e disparado direto num PR.
   workflow_call:
+  # PR TRIGGER — restored 2026-08-15, and the exception belongs to this repo.
+  #
+  # The 2026-08-08 removal was applied across the whole umbrella. Everywhere else
+  # it is harmless: no other repo has branch protection at all (the plan does not
+  # offer it on a private repository — measured: 403 on loopguardrails, loopmem,
+  # looprag, looptrace, loopprompt). This one is PUBLIC and enforces three
+  # REQUIRED checks, so the same removal produced a state nobody asked for: a
+  # required check that can no longer report on a PR leaves every PR BLOCKED
+  # forever. Measured on #154.
+  #
+  # The owner decision behind the removal was about `push` on `workspace` ("the
+  # pipeline must not be triggered by a commit on workspace") — that one stands
+  # and the push trigger stays out. Only the PR trigger comes back, because it is
+  # the event this repository's protection assumes.
   pull_request:
     branches: [develop, main]
   # SEM `paths-ignore` no PR, e isto é deliberado.
@@ -33,22 +47,19 @@ on:
   # pior: condição errada reporta SUCCESS sem ter testado nada, e um portão verde sobre
   # mudança não testada é pior que minuto de runner gasto num README.
   #
-  # `workspace` é a branch onde TODO trabalho nasce, e até 2026-08-03 ela não tinha portão
-  # algum: o CI só rodava em PR e em push para `develop`. Consequência medida — 92 commits
-  # acumulados sem lint, e três `async` sem `await` só apareceram no PR de promoção, onde
-  # bloquearam um release. Descobrir na promoção é descobrir sob pressão.
+  # SEM gatilho `push` para `workspace` — retirado em 2026-08-08 por decisão explícita do dono
+  # ("esteira não deve ser acionada por commit em workspace"), e o trade-off é conhecido.
   #
-  # Só o gate SEM BANCO roda aqui. A suíte de integração continua exclusiva de PR e do
-  # `schedule`: ela leva ~10 min e subir pgvector a cada push pagaria caro por um sinal que
-  # o PR dá de qualquer forma. Este job é curto, e o par push/pull_request cai em grupos de
-  # concorrência distintos (o evento está na chave), então nenhum cancela o outro.
-  push:
-    branches: [workspace]
-    paths-ignore:
-      - '.claude/**'
-      - '**/*.md'
-      - 'docs/**'
-      - 'prototype/**'
+  # O gatilho existiu entre 2026-08-03 e 2026-08-08 por uma razão medida: `workspace` é a
+  # branch onde TODO trabalho nasce e não tinha portão algum, e a consequência foi 92 commits
+  # acumulados sem lint, com três `async` sem `await` aparecendo só no PR de promoção, onde
+  # bloquearam um release. Removê-lo devolve esse risco: erro de lint/tipo volta a ser
+  # descoberto na promoção, sob pressão.
+  #
+  # A troca é deliberada — quem trabalha em `workspace` roda `pnpm lint && pnpm typecheck`
+  # localmente; a esteira compartilhada deixa de gastar runner a cada commit de trabalho.
+  # Se o defeito de 2026-08-03 reaparecer, o caminho de volta é um hook de pre-push local,
+  # não este gatilho (que é o que o dono recusou).
 
   # SEM gatilho `push` para `develop` — deliberado desde 2026-08-03, e o oposto do que parece.
   #

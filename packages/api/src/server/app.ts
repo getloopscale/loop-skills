@@ -1,3 +1,4 @@
+import { workspaceScope } from './middleware/workspace-scope.js';
 import { type AuthVerifier, type QueryExecutor } from 'loopskills';
 import {
   DEFAULT_PRINCIPAL,
@@ -140,7 +141,13 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // o reconciliador do dev host leem exatamente `/v1/version` sem credencial alguma —
   // fechá-los quebraria a observabilidade da frota inteira, e foi o que um teste de wiring
   // pegou antes de virar incidente.
-  registerHealthRoutes(app);
+  // B-119 — readiness probes what the service actually needs in order to serve: Postgres, where
+  // the whole catalogue lives, and the queue, which carries distribution. A probe touching
+  // neither would answer `ready` for a process that cannot handle a single request.
+  registerHealthRoutes(app, async () => ({
+    database: await reachable(() => opts.pool.query('SELECT 1')),
+    queue: await reachable(() => opts.queue.getQueues()),
+  }));
   registerVersionRoutes(app);
 
   // DISTRIBUIÇÃO — registrada aqui, ANTES do middleware de autenticação interna, porque quem
@@ -209,6 +216,10 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // O orçamento é POR PRINCIPAL e não por IP: num registry multi-tenant o IP é o gateway do
   // cliente, então limitar por IP puniria todos os usuários dele pelo excesso de um só — e
   // não conteria nada quando o abuso vem de IPs distintos com a mesma credencial.
+  // With the Principal resolved, bind the workspace before any route can reach
+  // the database, so PostgreSQL enforces the boundary itself (migration 0016).
+  app.use('*', workspaceScope());
+
   if (opts.rateLimit !== undefined) {
     app.use('*', createRateLimiter({ config: opts.rateLimit }));
   }
@@ -346,4 +357,21 @@ function envReservationHours(): number {
 function envMaxBodyBytes(): number {
   const raw = Number(process.env['LOOPSKILLS_MAX_BODY_BYTES'] ?? '');
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_BODY_BYTES;
+}
+
+/**
+ * Whether a dependency answered, as a readiness check.
+ *
+ * Swallowing the error here is deliberate and is NOT the swallowed-exception anti-pattern: the
+ * question this asks is boolean, the answer is reported in the response body, and the caller of a
+ * readiness endpoint wants `unavailable` rather than a 500. What would be wrong is swallowing it
+ * silently — the status body names which dependency failed, which is the whole point of `checks`.
+ */
+async function reachable(probe: () => Promise<unknown>): Promise<'ok' | 'unavailable'> {
+  try {
+    await probe();
+    return 'ok';
+  } catch {
+    return 'unavailable';
+  }
 }
