@@ -30,7 +30,7 @@
     "test": "vitest run --config vitest.contract.config.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "loopskills": "workspace:*"
   },
   "engines": {
