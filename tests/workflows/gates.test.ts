@@ -89,10 +89,15 @@ describe('publish.yml — gates encadeados', () => {
     // central é fixado por SHA IMUTÁVEL. Com um ref mutável (`@develop`, `@v1`) as
     // invariantes de lá poderiam mudar debaixo deste repo sem um único diff aqui — e a
     // verificação de assinatura é exatamente onde essa mudança silenciosa seria pior.
-    const central = /uses:\s+getloopscale\/loopscale\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
+    //
+    // The central workflow lives in the PUBLIC getloopscale/.github. This repository is public,
+    // and GitHub refuses at load time, with no log, a call from a public repository to a
+    // reusable workflow in a private one: every develop publish failed that way while it
+    // pointed at the private getloopscale/loop-runtime.
+    const central = /uses:\s+getloopscale\/\.github\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
       readRaw('publish.yml'),
     );
-    expect(central, 'publish.yml não invoca o build-publish central do engine').not.toBeNull();
+    expect(central, 'publish.yml must call build-publish from the public getloopscale/.github').not.toBeNull();
     expect(
       central![1],
       'o workflow central tem de ser fixado por SHA de 40 caracteres, não por ref mutável',
@@ -219,8 +224,8 @@ describe('o artefato publicado é EXECUTADO antes de a tag mover', () => {
     // aqui, revisável aqui.
     const raw = readRaw('publish.yml');
     expect(existsSync(wf('build-publish.yml')), 'a cópia local voltou — a dívida de vendorização foi reintroduzida').toBe(false);
-    expect(raw, 'o job da imagem precisa vir do workflow central').toContain(
-      'getloopscale/loop-runtime/.github/workflows/build-publish.yml@',
+    expect(raw, 'the image job must come from the public central workflow').toContain(
+      'getloopscale/.github/.github/workflows/build-publish.yml@',
     );
   });
 });
