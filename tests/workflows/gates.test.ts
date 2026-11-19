@@ -93,7 +93,7 @@ describe('publish.yml — gates encadeados', () => {
     // The central workflow lives in the PUBLIC getloopscale/.github. This repository is public,
     // and GitHub refuses at load time, with no log, a call from a public repository to a
     // reusable workflow in a private one: every develop publish failed that way while it
-    // pointed at the private getloopscale/loop-runtime.
+    // pointed at the private getloopscale/engine.
     const central = /uses:\s+getloopscale\/\.github\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
       readRaw('publish.yml'),
     );

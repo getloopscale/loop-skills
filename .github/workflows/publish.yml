@@ -98,7 +98,7 @@ jobs:
     # trava isso: acrescentar um `needs` sem o veto correspondente deixa a suíte vermelha.
     if: ${{ always() && needs.gate-ci.result == 'success' && needs.gate-integration.result == 'success' }}
     # The reusable declares these scopes, and GitHub refuses at startup — with no log — a
-    # reusable that asks for more than its caller grants (getloopscale/loop-runtime#436). `attestations` is
+    # reusable that asks for more than its caller grants (getloopscale/engine#436). `attestations` is
     # for its GitHub-native provenance; `id-token` signs with cosign and assumes the ECR publish
     # role.
     permissions:
@@ -109,20 +109,20 @@ jobs:
     # The public getloopscale/.github copy, as in loopmem cb8fc88b. This repository is public,
     # and GitHub refuses at load time, with no log, a call from a public repository to a
     # reusable workflow in a private one: every develop publish since the call moved to the
-    # private getloopscale/loop-runtime failed that way ("workflow was not found").
+    # private getloopscale/engine failed that way ("workflow was not found").
     uses: getloopscale/.github/.github/workflows/build-publish.yml@d6c4912d02a37fda477644c0b8f83cb3a317c0f3 # main
     with:
       image: loopskills
       dockerfile: Dockerfile
       sign: true
-      # The signature is still produced. This copy (getloopscale/loop-runtime at 1596e81) verifies it
+      # The signature is still produced. This copy (getloopscale/engine at 1596e81) verifies it
       # against a SAN built from the CALLER's path, which a cross-repository call never
       # matches, so `verify: true` would turn every run red after the push. It also predates
-      # getloopscale/loop-runtime#461, so the ECR copy is pushed unsigned until that change reaches it.
+      # getloopscale/engine#461, so the ECR copy is pushed unsigned until that change reaches it.
       verify: false
       trivy: true
       # Amazon ECR, the registry the platform pulls from, by the full commit SHA tag
-      # (getloopscale/loop-runtime#470). Both are repository VARIABLES; unset, the reusable skips ECR and
+      # (getloopscale/engine#470). Both are repository VARIABLES; unset, the reusable skips ECR and
       # GHCR publishes as before. The account id is never fixed in text.
       ecr_registry: ${{ vars.ECR_REGISTRY }}
       aws_role_arn: ${{ vars.AWS_IMAGE_PUBLISH_ROLE_ARN }}
