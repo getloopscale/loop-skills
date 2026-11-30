@@ -110,7 +110,7 @@ jobs:
     # and GitHub refuses at load time, with no log, a call from a public repository to a
     # reusable workflow in a private one: every develop publish since the call moved to the
     # private getloopscale/engine failed that way ("workflow was not found").
-    uses: getloopscale/.github/.github/workflows/build-publish.yml@d6c4912d02a37fda477644c0b8f83cb3a317c0f3 # main
+    uses: getloopscale/.github/.github/workflows/build-publish.yml@cb8497ff8ce35c33107ae4e8f5774befa9545b25 # main
     with:
       image: loopskills
       dockerfile: Dockerfile
