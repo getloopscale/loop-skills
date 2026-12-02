@@ -6,7 +6,6 @@ import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID } from 'loopskills';
 import { runMigrations } from 'loopskills/migrate';
 
 import { createApp } from './server/app.js';
-import { createApiKeyVerifier } from './server/auth/api-key-verifier.js';
 import { createDb, createPool } from './server/db.js';
 import {
   createEmbedEnqueuer,
@@ -22,7 +21,6 @@ import {
   JOB_NAMES,
   WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
 } from './server/queue/queue.js';
-import { createApiKeysStore } from './server/store/api-keys-store.js';
 import { createEmbeddingsStore } from './server/store/embeddings-store.js';
 import { createWebhookEndpointsStore } from './server/store/webhook-endpoints-store.js';
 import {
@@ -33,7 +31,7 @@ import {
 import { createWebhookEnqueuer } from './server/webhooks/webhook-enqueuer.js';
 import { createWebhookReconciler, startWebhookReconciler } from './server/webhooks/webhook-reconciler.js';
 import { createHttpWebhookSender } from './server/webhooks/webhook-sender.js';
-import { buildWorkerHandlers } from './server/wiring.js';
+import { buildApiKeyVerifier, buildWorkerHandlers } from './server/wiring.js';
 import { composeTerminalHooks, registerWorker } from './server/worker.js';
 
 /**
@@ -195,7 +193,7 @@ async function main(): Promise<void> {
   // COMPOSITION ROOT — auth, rate limit e distribuição são OPCIONAIS em `createApp` e só
   // montam quando passados. Nenhum era: quatro milestones escritos, testados e inalcançáveis.
   const envOpts = resolveAppOptionsFromEnv(process.env);
-  const authVerifier = envOpts.authRequired ? createApiKeyVerifier(createApiKeysStore(db)) : undefined;
+  const authVerifier = envOpts.authRequired ? buildApiKeyVerifier(pool) : undefined;
   logger.info(
     {
       auth_required: envOpts.authRequired,

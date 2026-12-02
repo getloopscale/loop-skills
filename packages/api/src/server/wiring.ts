@@ -1,5 +1,7 @@
 import { type Pool } from 'pg';
 
+import { type AuthVerifier } from 'loopskills';
+import { createApiKeyVerifier } from './auth/api-key-verifier.js';
 import { createDb } from './db.js';
 import { createJsonLogger, type Logger } from './logger.js';
 import {
@@ -7,6 +9,7 @@ import {
   type DeleteSkillJobData,
   type UpdateSkillJobData,
 } from './queue/queue.js';
+import { createApiKeysStore } from './store/api-keys-store.js';
 import { createOperationsStore } from './store/operations-store.js';
 import { createSkillsStore } from './store/skills-store.js';
 import {
@@ -45,4 +48,17 @@ export function buildWorkerHandlers(
     updateHandler: createUpdateSkillHandler(deps),
     deleteHandler: createDeleteSkillHandler(deps),
   };
+}
+
+/**
+ * The verifier of API keys the service authenticates requests with.
+ *
+ * It reads `api_keys` through the pool as given, never through `tenantScopedPool`. Resolving the
+ * key is what finds the workspace of the request, so no workspace scope exists yet, and the
+ * scoped pool refuses every query without one: the service answered each authenticated request
+ * with 503 `auth_unavailable` (#165). `api_keys` is left out of row-level security for the same
+ * reason (migration 0016).
+ */
+export function buildApiKeyVerifier(pool: Pool): AuthVerifier {
+  return createApiKeyVerifier(createApiKeysStore(createDb(pool)));
 }

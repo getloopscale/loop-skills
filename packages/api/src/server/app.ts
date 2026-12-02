@@ -190,7 +190,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   }
 
   if (opts.authVerifier !== undefined) {
-    app.use('*', createAuthMiddleware({ verifier: opts.authVerifier, authRequired: true }));
+    app.use('*', createAuthMiddleware({ verifier: opts.authVerifier, authRequired: true, logger }));
   }
 
   const resolvePrincipal = opts.principalResolver ?? ((): Principal => DEFAULT_PRINCIPAL);
