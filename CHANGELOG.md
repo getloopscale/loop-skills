@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `prototype/` left the repository: interface study, 17 files, and a second pnpm workspace nobody publishes. This capability's UI is built in `loop-console/dashboard` (#88d4fa4)
 
 ### Fixed
+- **Requests authenticated with an API key work again.** Every one of them answered 503 `auth_unavailable`, because the key lookup ran through the tenant-scoped pool, which refuses to query before a workspace is known, and finding the workspace is what the lookup is for. The service log now carries the cause of a 503 `auth_unavailable`, without the query parameters. (#165)
 
 - The image is published to the company forge, the registry staging pulls from, and `GET /v1/version` reports the version, commit and build time instead of `dev`; a develop build reports `develop-<sha>`. (#161)
 - **Every CI and publish job starts again.** Five of the six jobs declared the Blacksmith runner label `blacksmith-8vcpu-ubuntu-2404`, and the organization has no runner serving it, so they sat queued until cancelled — the checks of #157 never ran. All jobs now run on GitHub-hosted `ubuntu-latest`, the default of the shared build workflow, and `.github/actionlint.yaml`, which only declared that label, is removed. (#157)

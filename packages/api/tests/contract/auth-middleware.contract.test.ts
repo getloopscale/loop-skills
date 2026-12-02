@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createAuthMiddleware, requireScope } from '../../src/server/auth/middleware.js';
+import { createNoopLogger } from '../../src/server/logger.js';
 import { type AppEnv } from '../../src/server/principal-context.js';
 
 /**
@@ -25,7 +26,7 @@ const principalOf = (over: Partial<Principal> = {}): Principal => ({
 /** App mínimo: o middleware, uma rota livre e uma rota com scope exigido. */
 function appWith(verifier: Parameters<typeof createAuthMiddleware>[0]['verifier'], authRequired = true) {
   const app = new Hono<AppEnv>();
-  app.use('*', createAuthMiddleware({ verifier, authRequired }));
+  app.use('*', createAuthMiddleware({ verifier, authRequired, logger: createNoopLogger() }));
   app.get('/free', (c) => c.json({ ws: c.get('principal').workspaceId }));
   app.get('/needs-publish', requireScope('skills:publish'), (c) => c.json({ ok: true }));
   return app;
@@ -65,6 +66,38 @@ describe('createAuthMiddleware — ordem 401 → 403 → 503', () => {
     const v = { resolvePrincipal: () => Promise.reject(new Error('conexão recusada')) };
     const res = await appWith(v).request('/free', { headers: { authorization: 'Bearer good' } });
     expect(res.status).toBe(503);
+  });
+
+  it('backend de auth fora do ar registra a causa no log, e só no log', async () => {
+    const logged: { fields: Readonly<Record<string, unknown>>; msg: string }[] = [];
+    const logger = { ...createNoopLogger(), error: (fields: Readonly<Record<string, unknown>>, msg: string) => logged.push({ fields, msg }) };
+    const v = { resolvePrincipal: () => Promise.reject(new Error('pool.connect() attempted with no workspace scope')) };
+    const app = new Hono<AppEnv>();
+    app.use('*', createAuthMiddleware({ verifier: v, authRequired: true, logger }));
+    app.get('/free', (c) => c.json({ ok: true }));
+
+    const res = await app.request('/free', { headers: { authorization: 'Bearer good' } });
+
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toContain('workspace scope');
+    expect(logged).toHaveLength(1);
+    expect(JSON.stringify(logged[0]?.fields)).toContain('pool.connect() attempted with no workspace scope');
+  });
+
+  it('o log da falha do backend de auth não leva os parâmetros da consulta', async () => {
+    const logged: Readonly<Record<string, unknown>>[] = [];
+    const logger = { ...createNoopLogger(), error: (fields: Readonly<Record<string, unknown>>) => logged.push(fields) };
+    const failure = new Error('Failed query: select * from "api_keys" where "token_hash" = $1\nparams: 9f86d081884c7d65', {
+      cause: new Error('pool.connect() attempted with no workspace scope'),
+    });
+    const app = new Hono<AppEnv>();
+    app.use('*', createAuthMiddleware({ verifier: { resolvePrincipal: () => Promise.reject(failure) }, authRequired: true, logger }));
+    app.get('/free', (c) => c.json({ ok: true }));
+
+    await app.request('/free', { headers: { authorization: 'Bearer good' } });
+
+    expect(JSON.stringify(logged)).toContain('no workspace scope');
+    expect(JSON.stringify(logged)).not.toContain('9f86d081884c7d65');
   });
 
   it('503 vale também nas rotas com scope — indisponível jamais degrada para liberado', async () => {
@@ -128,7 +161,7 @@ describe('requireScope — matriz scope × verbo (DoD #4)', () => {
     for (const [granted, required, expected] of matrix) {
       const v = { resolvePrincipal: () => Promise.resolve(principalOf({ scopes: granted })) };
       const app = new Hono<AppEnv>();
-      app.use('*', createAuthMiddleware({ verifier: v, authRequired: true }));
+      app.use('*', createAuthMiddleware({ verifier: v, authRequired: true, logger: createNoopLogger() }));
       app.get('/x', requireScope(required as never), (c) => c.json({ ok: true }));
       const res = await app.request('/x', { headers: { authorization: 'Bearer good' } });
       if (res.status !== expected) {
