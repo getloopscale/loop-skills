@@ -83,6 +83,11 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
            /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
            /opt/yarn-v* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
+# The base tag lags behind Debian's security updates: on 2026-12-02 the Trivy gate refused the
+# image for pam, zstd and zlib CVEs that Debian 12 had already fixed (#163). Upgrading here, while
+# the stage is still root, takes the fixes without waiting for a new tag.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
 # Usuário não-root: o `node` já existe na imagem oficial (uid 1000). Rodar como root é
 # escalonamento gratuito para qualquer RCE na dependência mais obscura da árvore.
 USER node
