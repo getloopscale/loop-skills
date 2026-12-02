@@ -2335,6 +2335,51 @@ export declare const webhookDeliveries: import("drizzle-orm/pg-core").PgTableWit
 export type SkillRow = typeof skills.$inferSelect;
 export type SkillRevisionRow = typeof skillRevisions.$inferSelect;
 export type OperationRow = typeof operations.$inferSelect;
+/**
+ * Workspaces that have webhook endpoints, outside row-level security (migration 0018). The
+ * reconciler takes its list of workspaces from here and sweeps each one inside its own scope.
+ */
+export declare const webhookWorkspaces: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "webhook_workspaces";
+    schema: undefined;
+    columns: {
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "webhook_workspaces";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        createTime: import("drizzle-orm/pg-core").PgColumn<{
+            name: "create_time";
+            tableName: "webhook_workspaces";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: true;
+            hasDefault: true;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;
