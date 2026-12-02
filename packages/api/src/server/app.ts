@@ -248,6 +248,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     channelsStoreFor: (ws) => createChannelsStore(scopedDb, ws),
     bundlesStoreFor: (ws) => createBundlesStore(scopedDb, ws),
     skillsStoreFor: (ws) => createSkillsStore(scopedDb, ws),
+    revisionsStoreFor: (ws) => createRevisionsStore(scopedDb, ws),
   });
 
   registerSkillsRoutes(app, {

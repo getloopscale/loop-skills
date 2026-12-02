@@ -51,6 +51,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `prototype/` left the repository: interface study, 17 files, and a second pnpm workspace nobody publishes. This capability's UI is built in `loop-console/dashboard` (#88d4fa4)
 
 ### Fixed
+- **Bundle contents can be saved back as they were read.** `GET /v1/bundles` listed each item as `skillId`, while `PUT /v1/bundles/:id/items` takes `skill_id`, so a client that edited a bundle with items was refused with 400. The listing now uses `skill_id`. (#175)
+- **Promoting a channel to a revision the skill does not have answers 422 `unknown_revision`.** The route accepted any `revision_id`, including one of another skill, and left the channel serving nothing. (#176)
+- **Bundle items naming a skill the workspace does not have answer 422 `unknown_skill`.** The contents were saved as sent. (#177)
 - **Webhooks reach endpoints of every workspace.** The fan-out, the delivery worker and the dead-letter consumer were fixed to the legacy `default` workspace, so an endpoint created by any other workspace never received a delivery and nothing reported it. They now work in the workspace of the operation, and the delivery job carries it. (#172)
 - **The webhook reconciler sweeps again.** It ran with no workspace scope and failed every sweep, so a delivery that lost its job was never re-enqueued. It now reads the workspaces with webhook endpoints from a registry kept outside row-level security (migration 0018) and sweeps each one in its own scope. (#166)
 - **A valid distribution token opens its bundle again under row-level security.** The token is what tells the distribution route which workspace it serves, so its lookup ran with no workspace set, matched nothing, and every token answered 404. `distribution_tokens` now stays outside RLS, as `api_keys` does and for the same reason (migration 0017), and the bundle, item and adoption reads that follow run in the token's workspace scope. (#170)
