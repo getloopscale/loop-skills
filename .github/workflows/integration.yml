@@ -93,15 +93,19 @@ jobs:
           POSTGRES_USER: loopskills
           POSTGRES_PASSWORD: loopskills
           POSTGRES_DB: loopskills
+          # The server itself listens on 5438. The company forge's runner shares the host's
+          # network and ignores `ports:`, and 5432 is taken on that host; a sibling uses each
+          # of 5434 and 5436. On GitHub the mapping below publishes the same port.
+          PGPORT: "5438"
         ports:
-          - 5432:5432
+          - 5438:5438
         options: >-
-          --health-cmd "pg_isready -U loopskills"
+          --health-cmd "pg_isready -U loopskills -p 5438"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      LOOPSKILLS_PG_URI: postgres://loopskills:loopskills@127.0.0.1:5432/loopskills
+      LOOPSKILLS_PG_URI: postgres://loopskills:loopskills@127.0.0.1:5438/loopskills
       # O gate de latência REAL (LT-042) exige `OPENAI_API_KEY` e falha alto sem ela — de
       # propósito, porque foi passando calado que ele ficou verde durante os 9,3 s do LT-026.
       # Aqui ele é dispensado EXPLICITAMENTE: rodá-lo em todo PR gastaria crédito do provedor a
