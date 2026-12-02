@@ -106,25 +106,35 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    # The public getloopscale/.github copy, as in loopmem cb8fc88b. This repository is public,
-    # and GitHub refuses at load time, with no log, a call from a public repository to a
-    # reusable workflow in a private one: every develop publish since the call moved to the
-    # private getloopscale/engine failed that way ("workflow was not found").
-    uses: getloopscale/.github/.github/workflows/build-publish.yml@cb8497ff8ce35c33107ae4e8f5774befa9545b25 # main
+    # The central build of every sibling service (loopmem, looprag, looptrace), on the commit that
+    # passes sign, verify and trivy as strings: an older pin skips the Trivy gate on the company
+    # forge without a word (getloopscale/loop-runtime#289). The image is built on the forge,
+    # which publishes to its own registry, the one staging pulls from.
+    uses: getloopscale/loop-runtime/.github/workflows/build-publish.yml@dc5da50ea17c645de0b88223a5f38b10e9ee1e89 # develop
     with:
       image: loopskills
       dockerfile: Dockerfile
-      sign: true
-      # The signature is still produced. This copy (getloopscale/engine at 1596e81) verifies it
-      # against a SAN built from the CALLER's path, which a cross-repository call never
-      # matches, so `verify: true` would turn every run red after the push. It also predates
-      # getloopscale/engine#461, so the ECR copy is pushed unsigned until that change reaches it.
-      verify: false
-      trivy: true
+      context: .
+      sign: "true"
+      # The signature is still produced; a cross-repository call never matches the SAN the
+      # verification builds from the caller's path, so `verify` stays off, as in loopmem.
+      verify: "false"
+      trivy: "true"
+      # GET /v1/version reads these (Dockerfile, runtime stage). A branch build is named after its
+      # commit, as its image tag is; the build time is the commit's.
+      build_args: |
+        LOOPSKILLS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('develop-{0}', github.sha) }}
+        LOOPSKILLS_GIT_SHA=${{ github.sha }}
+        LOOPSKILLS_BUILD_TIME=${{ github.event.head_commit.timestamp || 'unknown' }}
       # Amazon ECR, the registry the platform pulls from, by the full commit SHA tag
       # (getloopscale/engine#470). Both are repository VARIABLES; unset, the reusable skips ECR and
       # GHCR publishes as before. The account id is never fixed in text.
       ecr_registry: ${{ vars.ECR_REGISTRY }}
       aws_role_arn: ${{ vars.AWS_IMAGE_PUBLISH_ROLE_ARN }}
+    # The company forge's registry credentials: the reusable reads them only when the organization
+    # variable FORGE_HOST is set.
+    secrets:
+      FORGE_USERNAME: ${{ secrets.FORGE_USERNAME }}
+      FORGE_TOKEN: ${{ secrets.FORGE_TOKEN }}
       # No `runner:` input: the reusable defaults to '["ubuntu-latest"]', the same runner as
       # every job in this repo, and repeating the default would only be a second copy to drift.
