@@ -20,6 +20,10 @@
     "kind": "type"
   },
   {
+    "name": "LoopZeroSkill",
+    "kind": "type"
+  },
+  {
     "name": "RemoteSkillsManager",
     "kind": "type"
   },
@@ -33,10 +37,6 @@
   },
   {
     "name": "SkillsClientOptions",
-    "kind": "type"
-  },
-  {
-    "name": "LoopZeroSkill",
     "kind": "type"
   },
   {
