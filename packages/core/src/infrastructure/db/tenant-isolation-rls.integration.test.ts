@@ -160,4 +160,12 @@ suite('tenant isolation is enforced by PostgreSQL', () => {
     );
     expect(rows[0]?.enabled).toBe(false);
   });
+
+  it('the distribution token table stays readable without a scope, for the same reason', async () => {
+    // The token is what reveals the workspace a distribution request serves (migration 0017).
+    const { rows } = await restrictedRaw.query<{ enabled: boolean; forced: boolean }>(
+      `SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced FROM pg_class WHERE relname = 'distribution_tokens'`,
+    );
+    expect(rows[0]).toEqual({ enabled: false, forced: false });
+  });
 });

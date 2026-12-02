@@ -80,7 +80,13 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
     boss = await startBoss();
     const handlers = buildWorkerHandlers(pool, createNoopLogger());
     await registerWorker({ queue: boss, ...handlers });
-    app = createApp({ pool, queue: boss, logger: createNoopLogger(), reservationHours: 1 });
+    app = createApp({
+      pool,
+      queue: boss,
+      logger: createNoopLogger(),
+      reservationHours: 1,
+      distribution: { defaultQuota: 100, windowMs: 60_000 },
+    });
   }, 60_000);
 
   beforeEach(truncateAll);
@@ -120,5 +126,28 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
     const listed = await app.request('/v1/bundles');
     expect(listed.status).toBe(200);
     expect(JSON.stringify(await listed.json())).toContain('rls-bundle');
+  });
+
+  it('a distribution token minted for a bundle opens that bundle to its holder', async () => {
+    // The distribution route runs before any workspace is known: it learns the workspace
+    // from the token. Both the token lookup and the bundle read have to work under RLS.
+    const created = await app.request('/v1/bundles', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'rls-distributed' }),
+    });
+    expect(created.status).toBe(201);
+    const { bundle_id } = (await created.json()) as { bundle_id: string };
+
+    const minted = await app.request(`/v1/bundles/${bundle_id}/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ttl_days: 1 }),
+    });
+    expect(minted.status).toBe(201);
+    const { token } = (await minted.json()) as { token: string };
+
+    const fetched = await app.request('/v1/distribution/bundle', { headers: { authorization: `Bearer ${token}` } });
+    expect(fetched.status, await fetched.clone().text()).toBe(200);
   });
 });

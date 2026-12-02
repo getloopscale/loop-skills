@@ -165,11 +165,12 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   if (opts.distribution !== undefined) {
     registerDistributionRoutes(app, {
       db,
+      scopedDb,
       defaultQuota: opts.distribution.defaultQuota,
       windowMs: opts.distribution.windowMs,
-      recordInstall: (e) => createAdoptionStore(db, e.workspaceId).record(e),
+      recordInstall: (e) => createAdoptionStore(scopedDb, e.workspaceId).record(e),
       resolveChannel: async (ws, skillId, channel) => {
-        const canais = createChannelsStore(db, ws);
+        const canais = createChannelsStore(scopedDb, ws);
         const alvo = await canais.get(skillId, channel);
         if (alvo === null) return null;
         const versoes = await canais.versionsOf(skillId);
