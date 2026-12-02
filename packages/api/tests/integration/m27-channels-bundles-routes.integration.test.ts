@@ -147,6 +147,74 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
     expect(t.expires_at, 'credencial de terceiro SEM prazo é a que ninguém revoga').toBeTruthy();
   });
 
+  // ---- References that do not exist -----------------------------------------------------
+
+  const promote = (skillId: string, revisionId: string) =>
+    app().request(`/v1/skills/${skillId}/channels/stable`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision_id: revisionId }),
+    });
+
+  const putItems = (bundleId: string, items: unknown[]) =>
+    app().request(`/v1/bundles/${bundleId}/items`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+
+  it('promoting a revision that does not exist is refused and the channel stays put', async () => {
+    const res = await promote('vendas', 'rev_does_not_exist');
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: 'unknown_revision' });
+    const get = await app().request('/v1/skills/vendas/channels');
+    const b = (await get.json()) as { channels: { channel: string }[] };
+    expect(b.channels.find((c) => c.channel === 'stable')).toBeUndefined();
+  });
+
+  it("promoting another skill's revision is refused", async () => {
+    await createSkillsStore(createDb(getPool()), WS).createWithRevision({
+      skillId: 'outra', name: 'outra', description: 'd',
+      payload: Buffer.from('z'), contentHash: 'h-outra',
+      frontmatter: {}, skillMd: '#', version: '1.0.0',
+    });
+    const { rows } = await getPool().query<{ revision_id: string }>(
+      "SELECT revision_id FROM skill_revisions WHERE workspace_id=$1 AND skill_id='outra'",
+      [WS],
+    );
+
+    const res = await promote('vendas', rows[0]!.revision_id);
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: 'unknown_revision' });
+  });
+
+  it('a bundle item naming a skill that does not exist is refused and the contents stay put', async () => {
+    const criar = await app().request('/v1/bundles', json({ name: 'com-fantasma' }));
+    const { bundle_id } = (await criar.json()) as { bundle_id: string };
+
+    const res = await putItems(bundle_id, [
+      { skill_id: 'vendas', channel: 'stable' },
+      { skill_id: 'no-such-skill', channel: 'stable' },
+    ]);
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: 'unknown_skill', skill_id: 'no-such-skill' });
+    const listed = (await (await app().request('/v1/bundles')).json()) as { bundles: { bundle_id: string; items: unknown[] }[] };
+    expect(listed.bundles.find((b) => b.bundle_id === bundle_id)?.items).toEqual([]);
+  });
+
+  it('bundle items are listed with the same keys the update takes', async () => {
+    const criar = await app().request('/v1/bundles', json({ name: 'ida-e-volta' }));
+    const { bundle_id } = (await criar.json()) as { bundle_id: string };
+    await putItems(bundle_id, [{ skill_id: 'vendas', channel: 'stable' }]);
+
+    const listed = (await (await app().request('/v1/bundles')).json()) as { bundles: { bundle_id: string; items: unknown[] }[] };
+
+    expect(listed.bundles.find((b) => b.bundle_id === bundle_id)?.items).toEqual([{ skill_id: 'vendas', channel: 'stable' }]);
+  });
+
   it('criar bundle exige escopo de publicação', async () => {
     const res = await app('u_leitor', ['skills:read']).request('/v1/bundles', json({ name: 'x' }));
     expect(res.status).toBe(403);

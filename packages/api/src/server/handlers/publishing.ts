@@ -4,12 +4,14 @@ import { requireScope } from '../auth/middleware.js';
 import { type AppEnv, workspaceOf } from '../principal-context.js';
 import { type BundlesStore } from '../store/bundles-store.js';
 import { type ChannelsStore } from '../store/channels-store.js';
+import { type RevisionsStore } from '../store/revisions-store.js';
 import { type SkillsStore } from '../store/skills-store.js';
 
 export interface PublishingRoutesDeps {
   readonly channelsStoreFor: (workspaceId: string) => ChannelsStore;
   readonly bundlesStoreFor: (workspaceId: string) => BundlesStore;
   readonly skillsStoreFor: (workspaceId: string) => SkillsStore;
+  readonly revisionsStoreFor: (workspaceId: string) => RevisionsStore;
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -78,6 +80,15 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
     if (revisionId === '') {
       return c.json({ error: 'invalid_request', details: 'revision_id is required' }, 400);
     }
+    // A channel pointing at a revision that is not this skill's serves nothing to everyone who
+    // follows it, and the store would record it without complaint.
+    const revision = await deps.revisionsStoreFor(ws).getById(revisionId);
+    if (revision === undefined || revision.skill_id !== skillId) {
+      return c.json(
+        { error: 'unknown_revision', revision_id: revisionId, details: `skill "${skillId}" has no revision "${revisionId}"` },
+        422,
+      );
+    }
 
     const principal = c.get('principal');
     await deps.channelsStoreFor(ws).promote(skillId, c.req.param('channel'), revisionId, principal?.userId ?? null);
@@ -113,7 +124,8 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
         bundles: bundles.map((b) => ({
           bundle_id: b.bundleId,
           name: b.name,
-          items: b.items,
+          // The same keys PUT /items takes: a client saves back the list it read.
+          items: b.items.map((i) => ({ skill_id: i.skillId, channel: i.channel })),
           create_time: b.createTime.toISOString(),
         })),
       },
@@ -145,6 +157,17 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
         return c.json({ error: 'invalid_request', details: 'each item needs skill_id and channel' }, 400);
       }
       items.push({ skillId: o.skill_id, channel: o.channel });
+    }
+    // An item naming a skill the workspace does not have grants nothing and hides that from
+    // whoever reads the bundle back.
+    const skills = deps.skillsStoreFor(ws);
+    for (const item of items) {
+      if ((await skills.getView(item.skillId)) === undefined) {
+        return c.json(
+          { error: 'unknown_skill', skill_id: item.skillId, details: `workspace has no skill "${item.skillId}"` },
+          422,
+        );
+      }
     }
 
     await deps.bundlesStoreFor(ws).setItems(bundleId, items);

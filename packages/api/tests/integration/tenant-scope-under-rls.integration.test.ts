@@ -105,6 +105,56 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
     expect(JSON.stringify(await listed.json())).toContain('rls-bundle');
   });
 
+  it("a bundle's adoption is read back by its publisher", async () => {
+    const created = await app.request('/v1/bundles', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'rls-adoption' }),
+    });
+    expect(created.status).toBe(201);
+    const { bundle_id } = (await created.json()) as { bundle_id: string };
+
+    const adoption = await app.request(`/v1/bundles/${bundle_id}/adoption?days=30`);
+    expect(adoption.status, await adoption.clone().text()).toBe(200);
+    expect(await adoption.json()).toMatchObject({ bundle_id, total_installs: 0, adoption: [] });
+  });
+
+  it('a published skill is promoted and its bundle contents read back can be saved back', async () => {
+    // The console saves the list it read; the existence checks behind both writes have to
+    // see the workspace's own skill and revision under RLS.
+    const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('rls-promoted', 'Does X. Use when Y.') }]);
+    const published = await app.request('/v1/skills', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ skill_id: 'rls-promoted', zippedFilesystem: zip }),
+    });
+    const { operation_id } = (await published.json()) as { operation_id: string };
+    expect(await waitForState(app, operation_id)).toBe('ACTIVE');
+    const { revisions } = (await (await app.request('/v1/skills/rls-promoted/revisions')).json()) as {
+      revisions: { revision_id: string }[];
+    };
+    const created = await app.request('/v1/bundles', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'rls-contents' }),
+    });
+    const { bundle_id } = (await created.json()) as { bundle_id: string };
+    const put = (body: unknown) =>
+      app.request(`/v1/bundles/${bundle_id}/items`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+    const promoted = await app.request('/v1/skills/rls-promoted/channels/stable', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision_id: revisions[0]!.revision_id }),
+    });
+    expect(promoted.status, await promoted.clone().text()).toBe(200);
+    expect((await put({ items: [{ skill_id: 'rls-promoted', channel: 'stable' }] })).status).toBe(200);
+    const listed = (await (await app.request('/v1/bundles')).json()) as { bundles: { bundle_id: string; items: unknown[] }[] };
+    const saved = await put({ items: listed.bundles.find((b) => b.bundle_id === bundle_id)!.items });
+
+    expect(saved.status, await saved.clone().text()).toBe(200);
+  }, 60_000);
+
   it('a distribution token minted for a bundle opens that bundle to its holder', async () => {
     // The distribution route runs before any workspace is known: it learns the workspace
     // from the token. Both the token lookup and the bundle read have to work under RLS.
