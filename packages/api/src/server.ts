@@ -2,7 +2,7 @@ import { tenantScopedPool } from 'loopskills';
 import { pathToFileURL } from 'node:url';
 
 import { serve } from '@hono/node-server';
-import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID } from 'loopskills';
+import { assertEmbeddingDim } from 'loopskills';
 import { runMigrations } from 'loopskills/migrate';
 
 import { createApp } from './server/app.js';
@@ -22,16 +22,10 @@ import {
   WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
 } from './server/queue/queue.js';
 import { createEmbeddingsStore } from './server/store/embeddings-store.js';
-import { createWebhookEndpointsStore } from './server/store/webhook-endpoints-store.js';
-import {
-  createWebhookDeliveryHandler,
-  createWebhookDlqHandler,
-  registerWebhookWorker,
-} from './server/webhooks/webhook-delivery-worker.js';
-import { createWebhookEnqueuer } from './server/webhooks/webhook-enqueuer.js';
-import { createWebhookReconciler, startWebhookReconciler } from './server/webhooks/webhook-reconciler.js';
+import { registerWebhookWorker } from './server/webhooks/webhook-delivery-worker.js';
+import { startWebhookReconciler } from './server/webhooks/webhook-reconciler.js';
 import { createHttpWebhookSender } from './server/webhooks/webhook-sender.js';
-import { buildApiKeyVerifier, buildWorkerHandlers } from './server/wiring.js';
+import { buildApiKeyVerifier, buildWebhookPipeline, buildWorkerHandlers } from './server/wiring.js';
 import { composeTerminalHooks, registerWorker } from './server/worker.js';
 
 /**
@@ -142,7 +136,6 @@ async function main(): Promise<void> {
   // migrations, the job queue, and credential resolution — the last one being
   // what DISCOVERS the workspace, so scoping it would be circular.
   const db = createDb(tenantScopedPool(pool));
-  const endpointsStore = createWebhookEndpointsStore(db, DEFAULT_WORKSPACE_ID);
   // FÁBRICA por inquilino, não instância fixa. Um store construído no boot obriga a
   // escolher um workspace ali — e a única escolha possível era o legado, o que fazia o
   // embedding de todo cliente real desaparecer em silêncio (nem job, nem log, nem erro).
@@ -161,9 +154,9 @@ async function main(): Promise<void> {
   logger.info({ provider: embedder.provider, model: embedder.model }, 'embedder selected');
 
   // onTerminal composes the webhook fan-out + the embed enqueue (ACTIVE only).
-  const webhookEnqueuer = createWebhookEnqueuer({ endpointsStore, queue, logger });
+  const webhooks = buildWebhookPipeline({ pool, queue, sender: createHttpWebhookSender(), logger });
   const embedEnqueuer = createEmbedEnqueuer({ queue, embeddingsStoreFor, logger });
-  const handlers = buildWorkerHandlers(pool, logger, composeTerminalHooks(webhookEnqueuer, embedEnqueuer));
+  const handlers = buildWorkerHandlers(pool, logger, composeTerminalHooks(webhooks.onTerminal, embedEnqueuer));
   await registerWorker({
     queue,
     createHandler: handlers.createHandler,
@@ -179,16 +172,14 @@ async function main(): Promise<void> {
   });
 
   // Webhook delivery worker + dead-letter consumer (SSRF-safe pinned egress).
-  const sender = createHttpWebhookSender();
   await registerWebhookWorker({
     queue,
-    deliveryHandler: createWebhookDeliveryHandler({ endpointsStore, sender, logger }),
-    dlqHandler: createWebhookDlqHandler({ endpointsStore, logger }),
+    deliveryHandler: webhooks.deliveryHandler,
+    dlqHandler: webhooks.dlqHandler,
   });
 
   // Reconciler — periodically recovers orphaned (un-enqueued) deliveries.
-  const reconciler = createWebhookReconciler({ endpointsStore, queue, logger });
-  const stopReconciler = startWebhookReconciler(reconciler, RECONCILER_INTERVAL_MS, logger);
+  const stopReconciler = startWebhookReconciler(webhooks.reconciler, RECONCILER_INTERVAL_MS, logger);
 
   // COMPOSITION ROOT — auth, rate limit e distribuição são OPCIONAIS em `createApp` e só
   // montam quando passados. Nenhum era: quatro milestones escritos, testados e inalcançáveis.

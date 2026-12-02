@@ -1,6 +1,7 @@
+import { type AuthVerifier, tenantScopedPool, type WebhookSender } from 'loopskills';
 import { type Pool } from 'pg';
+import type PgBoss from 'pg-boss';
 
-import { type AuthVerifier, tenantScopedPool } from 'loopskills';
 import { createApiKeyVerifier } from './auth/api-key-verifier.js';
 import { createDb } from './db.js';
 import { createJsonLogger, type Logger } from './logger.js';
@@ -12,6 +13,14 @@ import {
 import { createApiKeysStore } from './store/api-keys-store.js';
 import { createOperationsStore } from './store/operations-store.js';
 import { createSkillsStore } from './store/skills-store.js';
+import { createWebhookEndpointsStore, listWebhookWorkspaces } from './store/webhook-endpoints-store.js';
+import {
+  createWebhookDeliveryHandler,
+  createWebhookDlqHandler,
+  type WebhookDeliveryHandler,
+} from './webhooks/webhook-delivery-worker.js';
+import { createWebhookEnqueuer } from './webhooks/webhook-enqueuer.js';
+import { createWebhookReconciler, type WebhookReconciler } from './webhooks/webhook-reconciler.js';
 import {
   createCreateSkillHandler,
   createDeleteSkillHandler,
@@ -63,4 +72,43 @@ export function buildWorkerHandlers(
  */
 export function buildApiKeyVerifier(pool: Pool): AuthVerifier {
   return createApiKeyVerifier(createApiKeysStore(createDb(pool)));
+}
+
+export interface WebhookPipeline {
+  /** Terminal hook: fans an operation's outcome out to the subscribed endpoints. */
+  readonly onTerminal: OnOperationTerminal;
+  readonly deliveryHandler: WebhookDeliveryHandler;
+  readonly dlqHandler: WebhookDeliveryHandler;
+  readonly reconciler: WebhookReconciler;
+}
+
+export interface WebhookPipelineDeps {
+  readonly pool: Pool;
+  readonly queue: PgBoss;
+  readonly sender: WebhookSender;
+  readonly logger: Logger;
+}
+
+/**
+ * Build the webhook fan-out, the delivery and dead-letter handlers and the reconciler.
+ * Shared by the server boot and the integration tests, so both exercise the same wiring.
+ */
+export function buildWebhookPipeline(deps: WebhookPipelineDeps): WebhookPipeline {
+  // Every stage works for the workspace of the delivery at hand, inside that workspace's
+  // scope; only the list of workspaces is read without one, from a table outside RLS.
+  const scopedDb = createDb(tenantScopedPool(deps.pool));
+  const rawDb = createDb(deps.pool);
+  const endpointsStoreFor = (workspaceId: string): ReturnType<typeof createWebhookEndpointsStore> =>
+    createWebhookEndpointsStore(scopedDb, workspaceId);
+  return {
+    onTerminal: createWebhookEnqueuer({ endpointsStoreFor, queue: deps.queue, logger: deps.logger }),
+    deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor, sender: deps.sender, logger: deps.logger }),
+    dlqHandler: createWebhookDlqHandler({ endpointsStoreFor, logger: deps.logger }),
+    reconciler: createWebhookReconciler({
+      listWorkspaces: () => listWebhookWorkspaces(rawDb),
+      endpointsStoreFor,
+      queue: deps.queue,
+      logger: deps.logger,
+    }),
+  };
 }
