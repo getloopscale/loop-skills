@@ -306,6 +306,15 @@ export const webhookDeliveries = pgTable(
 export type SkillRow = typeof skills.$inferSelect;
 export type SkillRevisionRow = typeof skillRevisions.$inferSelect;
 export type OperationRow = typeof operations.$inferSelect;
+/**
+ * Workspaces that have webhook endpoints, outside row-level security (migration 0018). The
+ * reconciler takes its list of workspaces from here and sweeps each one inside its own scope.
+ */
+export const webhookWorkspaces = pgTable('webhook_workspaces', {
+  workspaceId: text('workspace_id').primaryKey(),
+  createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;

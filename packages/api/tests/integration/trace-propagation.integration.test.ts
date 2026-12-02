@@ -118,13 +118,13 @@ describeIntegration('trace_id propagation E2E (M9 T1.3 / gap #1)', () => {
     sender = new StubSender();
     cap = capturingLogger();
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
-    const enqueuer = createWebhookEnqueuer({ endpointsStore, queue: boss, logger: cap.logger });
+    const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: cap.logger });
     const h = buildWorkerHandlers(getPool(), cap.logger, enqueuer);
     await registerWorker({ queue: boss, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
-      deliveryHandler: createWebhookDeliveryHandler({ endpointsStore, sender, logger: cap.logger }),
-      dlqHandler: createWebhookDlqHandler({ endpointsStore, logger: cap.logger }),
+      deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor: () => endpointsStore, sender, logger: cap.logger }),
+      dlqHandler: createWebhookDlqHandler({ endpointsStoreFor: () => endpointsStore, logger: cap.logger }),
     });
     app = createApp({ pool: getPool(), queue: boss, logger: cap.logger, dnsResolver: publicResolver });
   });
@@ -181,7 +181,7 @@ describeIntegration('trace_id propagation E2E (M9 T1.3 / gap #1)', () => {
     });
     await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '5 minutes' WHERE id = 'whd_tr'");
 
-    const reconciler = createWebhookReconciler({ endpointsStore: store, queue: boss, logger: cap.logger });
+    const reconciler = createWebhookReconciler({ listWorkspaces: () => Promise.resolve([DEFAULT_WORKSPACE_ID]), endpointsStoreFor: () => store, queue: boss, logger: cap.logger });
     expect(await reconciler.runOnce()).toBe(1);
 
     // Same window as above: wait for the log line itself, not for the send.

@@ -127,6 +127,13 @@
       "when": 1785944000002,
       "tag": "0017_distribution_tokens_outside_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1785944000003,
+      "tag": "0018_webhook_workspaces_registry",
+      "breakpoints": true
     }
   ]
 }

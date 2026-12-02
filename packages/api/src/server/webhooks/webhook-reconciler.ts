@@ -1,3 +1,4 @@
+import { withWorkspaceScope } from 'loopskills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';
@@ -15,7 +16,12 @@ const DEFAULT_STUCK_GRACE_MS = 600_000; // 10 min ≫ full retry span (avoid rac
 const DEFAULT_BATCH_LIMIT = 100;
 
 export interface WebhookReconcilerDeps {
-  readonly endpointsStore: WebhookEndpointsStore;
+  /**
+   * The workspaces to sweep, read from outside row-level security (migration 0018). The
+   * reconciler has no request and so no workspace; it sweeps each one inside its own scope.
+   */
+  readonly listWorkspaces: () => Promise<readonly string[]>;
+  readonly endpointsStoreFor: (workspaceId: string) => WebhookEndpointsStore;
   readonly queue: PgBoss;
   readonly logger: Logger;
   /** Only deliveries older than this are considered orphans (avoid racing live fan-out). */
@@ -43,8 +49,12 @@ export function createWebhookReconciler(deps: WebhookReconcilerDeps): WebhookRec
   const stuckGraceMs = deps.stuckGraceMs ?? DEFAULT_STUCK_GRACE_MS;
   const batchLimit = deps.batchLimit ?? DEFAULT_BATCH_LIMIT;
 
-  const reenqueue = async (d: { id: string; endpointId: string; traceId: string; payload: unknown }): Promise<void> => {
+  const reenqueue = async (
+    workspaceId: string,
+    d: { id: string; endpointId: string; traceId: string; payload: unknown },
+  ): Promise<void> => {
     const jobData: WebhookDeliveryJobData = {
+      workspaceId,
       delivery_id: d.id,
       endpoint_id: d.endpointId,
       trace_id: d.traceId, // EC-1: preserve the original trace across the orphan re-enqueue
@@ -57,25 +67,47 @@ export function createWebhookReconciler(deps: WebhookReconcilerDeps): WebhookRec
     });
   };
 
+  const sweep = async (workspaceId: string, now: number): Promise<number> => {
+    const store = deps.endpointsStoreFor(workspaceId);
+    const orphans = await store.claimOrphanedDeliveries(new Date(now - graceMs), batchLimit);
+    for (const orphan of orphans) {
+      await reenqueue(workspaceId, orphan);
+    }
+    // Stuck = enqueued but never terminal (e.g. a lost dead-letter event). The
+    // singletonKey dedups against any still-live original job.
+    const stuck = await store.listStuckDeliveries(new Date(now - stuckGraceMs), batchLimit);
+    for (const d of stuck) {
+      await reenqueue(workspaceId, d);
+    }
+    if (orphans.length + stuck.length > 0) {
+      deps.logger.info(
+        { workspace_id: workspaceId, orphans: orphans.length, stuck: stuck.length },
+        'webhook reconciler re-drove deliveries',
+      );
+    }
+    return orphans.length + stuck.length;
+  };
+
   return {
     async runOnce() {
       const now = clock.now().getTime();
-      const orphans = await deps.endpointsStore.claimOrphanedDeliveries(new Date(now - graceMs), batchLimit);
-      for (const orphan of orphans) {
-        await reenqueue(orphan);
+      let total = 0;
+      const failed: string[] = [];
+      for (const workspaceId of await deps.listWorkspaces()) {
+        // One workspace that fails must not leave the others' deliveries stranded, so the
+        // sweep goes on, logs which workspace failed and why, and fails as a whole at the end.
+        try {
+          total += await withWorkspaceScope(workspaceId, () => sweep(workspaceId, now));
+        } catch (err) {
+          failed.push(workspaceId);
+          deps.logger.error(
+            { workspace_id: workspaceId, err: err instanceof Error ? err.message : String(err) },
+            'webhook reconciler sweep of one workspace failed',
+          );
+        }
       }
-      // Stuck = enqueued but never terminal (e.g. a lost dead-letter event). The
-      // singletonKey dedups against any still-live original job.
-      const stuck = await deps.endpointsStore.listStuckDeliveries(new Date(now - stuckGraceMs), batchLimit);
-      for (const d of stuck) {
-        await reenqueue(d);
-      }
-      const total = orphans.length + stuck.length;
-      if (total > 0) {
-        deps.logger.info(
-          { orphans: orphans.length, stuck: stuck.length },
-          'webhook reconciler re-drove deliveries',
-        );
+      if (failed.length > 0) {
+        throw new Error(`webhook reconciler: sweep failed for ${failed.length} workspace(s): ${failed.join(', ')}`);
       }
       return total;
     },

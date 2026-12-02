@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
@@ -8,8 +8,9 @@ import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
 import { startBoss } from './_helpers/boss.js';
-import { closePool, getPool, truncateAll } from './_helpers/db.js';
-import { describeIntegration, PG_URI } from './_helpers/env.js';
+import { closePool, truncateAll } from './_helpers/db.js';
+import { describeIntegration } from './_helpers/env.js';
+import { rlsBoundPool } from './_helpers/rls.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
 
 /**
@@ -27,30 +28,6 @@ import { buildZipBase64, skillMd } from './_helpers/zip.js';
  * the test database user already is such a role, it is used as it is; otherwise the test
  * creates a probe role and switches to it on every connection.
  */
-
-const PROBE_ROLE = 'loopskills_rls_probe';
-
-async function rlsBoundPool(): Promise<Pool> {
-  const admin = getPool();
-  const { rows } = await admin.query<{ bypasses: boolean }>(
-    'SELECT rolsuper OR rolbypassrls AS bypasses FROM pg_roles WHERE rolname = current_user',
-  );
-  if (rows[0]?.bypasses !== true) {
-    return new Pool({ connectionString: PG_URI });
-  }
-  await admin.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${PROBE_ROLE}') THEN
-        CREATE ROLE ${PROBE_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;
-      END IF;
-    END $$;
-  `);
-  await admin.query(`GRANT USAGE ON SCHEMA public TO ${PROBE_ROLE}`);
-  await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${PROBE_ROLE}`);
-  await admin.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${PROBE_ROLE}`);
-  return new Pool({ connectionString: PG_URI, options: `-c role=${PROBE_ROLE}` });
-}
 
 async function waitForState(app: ReturnType<typeof createApp>, operationId: string): Promise<string> {
   let state = '';

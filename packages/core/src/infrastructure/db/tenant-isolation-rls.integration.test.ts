@@ -168,4 +168,16 @@ suite('tenant isolation is enforced by PostgreSQL', () => {
     );
     expect(rows[0]).toEqual({ enabled: false, forced: false });
   });
+
+  it('the webhook workspace registry is outside RLS and the endpoints stay forced', async () => {
+    // Migration 0018 lifts FORCE on webhook_endpoints to backfill the registry; it must put it back.
+    const { rows } = await restrictedRaw.query<{ relname: string; enabled: boolean; forced: boolean }>(
+      `SELECT relname, relrowsecurity AS enabled, relforcerowsecurity AS forced
+         FROM pg_class WHERE relname IN ('webhook_workspaces', 'webhook_endpoints') ORDER BY relname`,
+    );
+    expect(rows).toEqual([
+      { relname: 'webhook_endpoints', enabled: true, forced: true },
+      { relname: 'webhook_workspaces', enabled: false, forced: false },
+    ]);
+  });
 });
