@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `prototype/` left the repository: interface study, 17 files, and a second pnpm workspace nobody publishes. This capability's UI is built in `loop-console/dashboard` (#88d4fa4)
 
 ### Fixed
+- **A valid distribution token opens its bundle again under row-level security.** The token is what tells the distribution route which workspace it serves, so its lookup ran with no workspace set, matched nothing, and every token answered 404. `distribution_tokens` now stays outside RLS, as `api_keys` does and for the same reason (migration 0017), and the bundle, item and adoption reads that follow run in the token's workspace scope. (#170)
 - **Skills and bundles can be created and listed again when the service connects as a role without SUPERUSER or BYPASSRLS.** The routes and the skill job worker built their stores on the raw pool, so nothing set the workspace that the row-level security of migration 0016 checks: every write was refused (`500 internal_error`) and every read came back empty. Tenant routes, discovery and the worker now go through the tenant-scoped pool, and each job runs in the scope of the workspace it carries. (#168)
 - **Requests authenticated with an API key work again.** Every one of them answered 503 `auth_unavailable`, because the key lookup ran through the tenant-scoped pool, which refuses to query before a workspace is known, and finding the workspace is what the lookup is for. The service log now carries the cause of a 503 `auth_unavailable`, without the query parameters. (#165)
 

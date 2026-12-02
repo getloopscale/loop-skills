@@ -1,5 +1,6 @@
 import { requireScope } from '../auth/middleware.js';
 import { type Hono } from 'hono';
+import { withWorkspaceScope } from 'loopskills';
 
 import { type Db } from '../db.js';
 import { type AppEnv } from '../principal-context.js';
@@ -44,7 +45,13 @@ interface QuotaBucket {
 }
 
 export interface DistributionRoutesDeps {
+  /**
+   * Unscoped: only the token lookup uses it, because the token is what reveals the
+   * workspace. `distribution_tokens` is outside RLS for that reason (migration 0017).
+   */
   readonly db: Db;
+  /** Tenant-scoped: every read made after the token resolved. */
+  readonly scopedDb: Db;
   /** Registra a instalação (M21). Ausente = telemetria desligada. */
   readonly recordInstall?: (e: {
     workspaceId: string;
@@ -133,61 +140,65 @@ export function registerDistributionRoutes(app: Hono<AppEnv>, deps: Distribution
       return c.json({ error: 'rate_limited', retry_after_seconds: quota.retryAfter }, 429);
     }
 
-    // A resposta descreve o bundle SEM revelar o workspace do publisher: o cliente final não
-    // precisa saber o identificador interno de quem o atende, e expô-lo daria a ele um dado
-    // para correlacionar publishers entre si.
-    const { bundles: bundlesTable, bundleItems } = await import('loopskills/db');
-    const { and, eq } = await import('drizzle-orm');
+    // The token named the workspace; everything this request reads from here on runs in
+    // that workspace's scope, so the RLS of migration 0016 bounds what the token opens.
+    return withWorkspaceScope(grant.workspaceId, async () => {
+      // A resposta descreve o bundle SEM revelar o workspace do publisher: o cliente final não
+      // precisa saber o identificador interno de quem o atende, e expô-lo daria a ele um dado
+      // para correlacionar publishers entre si.
+      const { bundles: bundlesTable, bundleItems } = await import('loopskills/db');
+      const { and, eq } = await import('drizzle-orm');
 
-    const rows = await deps.db
-      .select()
-      .from(bundlesTable)
-      .where(and(eq(bundlesTable.workspaceId, grant.workspaceId), eq(bundlesTable.bundleId, grant.bundleId)))
-      .limit(1);
-    const bundle = rows[0];
-    if (bundle === undefined) return c.json({ error: 'not_found' }, 404);
+      const rows = await deps.scopedDb
+        .select()
+        .from(bundlesTable)
+        .where(and(eq(bundlesTable.workspaceId, grant.workspaceId), eq(bundlesTable.bundleId, grant.bundleId)))
+        .limit(1);
+      const bundle = rows[0];
+      if (bundle === undefined) return c.json({ error: 'not_found' }, 404);
 
-    const items = await deps.db
-      .select()
-      .from(bundleItems)
-      .where(and(eq(bundleItems.workspaceId, grant.workspaceId), eq(bundleItems.bundleId, grant.bundleId)));
+      const items = await deps.scopedDb
+        .select()
+        .from(bundleItems)
+        .where(and(eq(bundleItems.workspaceId, grant.workspaceId), eq(bundleItems.bundleId, grant.bundleId)));
 
-    // TELEMETRIA FORA DO CAMINHO DE RESPOSTA (M21 DoD #3).
-    //
-    // Registrada sem `await` e com o erro engolido DE PROPÓSITO: instrumentar o caminho
-    // quente não pode adicionar latência nem, pior, transformar uma falha de telemetria numa
-    // falha de instalação. O cliente do publisher não deve ficar sem a skill porque a nossa
-    // contagem falhou. O custo assumido é que um evento pode se perder — aceitável para um
-    // dado de tendência, inaceitável se fosse cobrança.
-    if (deps.recordInstall !== undefined) {
-      const registrar = deps.recordInstall;
-      const resolver = deps.resolveChannel;
-      for (const i of items) {
-        void (async (): Promise<void> => {
-          // Resolve o canal para a revisão que ele aponta. Um canal ainda não promovido não
-          // fabrica revisão: grava o que sabe e a entrega segue — telemetria nunca derruba
-          // a distribuição.
-          const alvo = resolver !== undefined ? await resolver(grant.workspaceId, i.skillId, i.channel) : null;
-          await registrar({
-            workspaceId: grant.workspaceId,
-            bundleId: grant.bundleId,
-            tokenId: grant.tokenId,
-            skillId: i.skillId,
-            revisionId: alvo?.revisionId ?? i.channel,
-            version: alvo?.version ?? null,
-          });
-        })().catch(() => undefined);
+      // TELEMETRIA FORA DO CAMINHO DE RESPOSTA (M21 DoD #3).
+      //
+      // Registrada sem `await` e com o erro engolido DE PROPÓSITO: instrumentar o caminho
+      // quente não pode adicionar latência nem, pior, transformar uma falha de telemetria numa
+      // falha de instalação. O cliente do publisher não deve ficar sem a skill porque a nossa
+      // contagem falhou. O custo assumido é que um evento pode se perder — aceitável para um
+      // dado de tendência, inaceitável se fosse cobrança.
+      if (deps.recordInstall !== undefined) {
+        const registrar = deps.recordInstall;
+        const resolver = deps.resolveChannel;
+        for (const i of items) {
+          void (async (): Promise<void> => {
+            // Resolve o canal para a revisão que ele aponta. Um canal ainda não promovido não
+            // fabrica revisão: grava o que sabe e a entrega segue — telemetria nunca derruba
+            // a distribuição.
+            const alvo = resolver !== undefined ? await resolver(grant.workspaceId, i.skillId, i.channel) : null;
+            await registrar({
+              workspaceId: grant.workspaceId,
+              bundleId: grant.bundleId,
+              tokenId: grant.tokenId,
+              skillId: i.skillId,
+              revisionId: alvo?.revisionId ?? i.channel,
+              version: alvo?.version ?? null,
+            });
+          })().catch(() => undefined);
+        }
       }
-    }
 
-    return c.json(
-      {
-        bundle_id: bundle.bundleId,
-        name: bundle.name,
-        skills: items.map((i) => ({ skill_id: i.skillId, channel: i.channel })),
-      },
-      200,
-    );
+      return c.json(
+        {
+          bundle_id: bundle.bundleId,
+          name: bundle.name,
+          skills: items.map((i) => ({ skill_id: i.skillId, channel: i.channel })),
+        },
+        200,
+      );
+    });
   });
 
 }
