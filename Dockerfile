@@ -96,6 +96,15 @@ COPY --from=build --chown=node:node /app/packages/mcp/dist ./packages/mcp/dist
 COPY --from=build --chown=node:node /app/package.json ./package.json
 
 EXPOSE 8080
+# Provenance for GET /v1/version (packages/api/src/server/handlers/version.ts), passed by
+# .github/workflows/publish.yml. Without it every image answers `dev` and loop-console's status
+# page cannot say which build runs. Local builds keep the sentinels.
+ARG LOOPSKILLS_VERSION=dev
+ARG LOOPSKILLS_GIT_SHA=unknown
+ARG LOOPSKILLS_BUILD_TIME=unknown
+ENV LOOPSKILLS_VERSION=${LOOPSKILLS_VERSION} \
+    LOOPSKILLS_GIT_SHA=${LOOPSKILLS_GIT_SHA} \
+    LOOPSKILLS_BUILD_TIME=${LOOPSKILLS_BUILD_TIME}
 
 # `/v1/health` é a rota registrada por `registerHealthRoutes` (api/src/server/handlers/health.ts).
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

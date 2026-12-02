@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The image is published to the company forge, the registry staging pulls from, and `GET /v1/version` reports the version, commit and build time instead of `dev`; a develop build reports `develop-<sha>`. (#161)
 - **Every CI and publish job starts again.** Five of the six jobs declared the Blacksmith runner label `blacksmith-8vcpu-ubuntu-2404`, and the organization has no runner serving it, so they sat queued until cancelled — the checks of #157 never ran. All jobs now run on GitHub-hosted `ubuntu-latest`, the default of the shared build workflow, and `.github/actionlint.yaml`, which only declared that label, is removed. (#157)
 
 - Three gate failures that only became visible when the PR trigger came back, all of them shipped blind while no event ran the gates on `workspace`: five lint errors (async arrows with no `await`, plus a parameter the function ignores by design — now an anonymous typed rest, saying in the type what a `_fn` name could not); the workflow-invariants suite reading a `build-publish.yml` this repo deleted when it paid off the vendored copy (the assertions moved with the file — what stays verifiable here is that the central workflow is pinned by immutable SHA, so its invariants cannot change without a diff in this repo); and the public API surface snapshot, stale by two names (`describeScope`, `tenantScopedPool`) that the tenant-isolation work exported without declaring.

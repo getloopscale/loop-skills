@@ -90,14 +90,13 @@ describe('publish.yml — gates encadeados', () => {
     // invariantes de lá poderiam mudar debaixo deste repo sem um único diff aqui — e a
     // verificação de assinatura é exatamente onde essa mudança silenciosa seria pior.
     //
-    // The central workflow lives in the PUBLIC getloopscale/.github. This repository is public,
-    // and GitHub refuses at load time, with no log, a call from a public repository to a
-    // reusable workflow in a private one: every develop publish failed that way while it
-    // pointed at the private getloopscale/engine.
-    const central = /uses:\s+getloopscale\/\.github\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
+    // The central workflow is getloopscale/loop-runtime's, as for every sibling service. The
+    // image is built on the company forge, which serves that repository and publishes to its
+    // own registry, where staging pulls from; getloopscale/.github does not exist there.
+    const central = /uses:\s+getloopscale\/loop-runtime\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
       readRaw('publish.yml'),
     );
-    expect(central, 'publish.yml must call build-publish from the public getloopscale/.github').not.toBeNull();
+    expect(central, 'publish.yml must call build-publish from getloopscale/loop-runtime').not.toBeNull();
     expect(
       central![1],
       'o workflow central tem de ser fixado por SHA de 40 caracteres, não por ref mutável',
@@ -224,8 +223,35 @@ describe('o artefato publicado é EXECUTADO antes de a tag mover', () => {
     // aqui, revisável aqui.
     const raw = readRaw('publish.yml');
     expect(existsSync(wf('build-publish.yml')), 'a cópia local voltou — a dívida de vendorização foi reintroduzida').toBe(false);
-    expect(raw, 'the image job must come from the public central workflow').toContain(
-      'getloopscale/.github/.github/workflows/build-publish.yml@',
+    expect(raw, 'the image job must come from the central workflow').toContain(
+      'getloopscale/loop-runtime/.github/workflows/build-publish.yml@',
     );
   });
+
+  it('passes the forge registry credentials, so the forge can publish the image', () => {
+    // The reusable publishes to the company forge when the organization variable FORGE_HOST is
+    // set, and needs these two to log in to its registry; without them the push is refused.
+    const raw = readRaw('publish.yml');
+    expect(raw).toContain('FORGE_USERNAME: ${{ secrets.FORGE_USERNAME }}');
+    expect(raw).toContain('FORGE_TOKEN: ${{ secrets.FORGE_TOKEN }}');
+  });
+
+  it('passes the provenance GET /v1/version reports, naming a branch build after its commit', () => {
+    const raw = readRaw('publish.yml');
+    expect(raw).toContain(
+      "LOOPSKILLS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('develop-{0}', github.sha) }}",
+    );
+    expect(raw).toContain('LOOPSKILLS_GIT_SHA=${{ github.sha }}');
+    expect(raw).toContain('LOOPSKILLS_BUILD_TIME=');
+  });
+
+  it.each(['LOOPSKILLS_VERSION', 'LOOPSKILLS_GIT_SHA', 'LOOPSKILLS_BUILD_TIME'])(
+    'the image runtime stage sets %s from the build arg of the same name',
+    (name) => {
+      // Without these every image answers `dev`, and loop-console shows loopskills with no provenance.
+      const runtime = readFileSync(join(ROOT, 'Dockerfile'), 'utf8').split(/^FROM\s/mu).at(-1) ?? '';
+      expect(runtime).toMatch(new RegExp(`^ARG ${name}=`, 'mu'));
+      expect(runtime).toMatch(new RegExp(`\\b${name}=\\$\\{${name}\\}`, 'u'));
+    },
+  );
 });
