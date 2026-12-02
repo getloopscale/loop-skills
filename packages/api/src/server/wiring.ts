@@ -1,6 +1,6 @@
 import { type Pool } from 'pg';
 
-import { type AuthVerifier } from 'loopskills';
+import { type AuthVerifier, tenantScopedPool } from 'loopskills';
 import { createApiKeyVerifier } from './auth/api-key-verifier.js';
 import { createDb } from './db.js';
 import { createJsonLogger, type Logger } from './logger.js';
@@ -35,7 +35,9 @@ export function buildWorkerHandlers(
   logger: Logger = createJsonLogger(),
   onTerminal?: OnOperationTerminal,
 ): WorkerHandlers {
-  const db = createDb(pool);
+  // Scoped: every job opens the scope of its own workspace (see `runOperationJob`), and only
+  // this pool turns that scope into `app.workspace_id`, which the RLS policies read.
+  const db = createDb(tenantScopedPool(pool));
   const deps = {
     // Factories, nao instancias: cada job e processado no inquilino que o criou.
     skillsStoreFor: (ws: string) => createSkillsStore(db, ws),

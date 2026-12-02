@@ -6,6 +6,7 @@ import {
   type PayloadValidator,
   type Principal,
   type SecretScanner,
+  tenantScopedPool,
 } from 'loopskills';
 import { createSecretlintScanner } from 'loopskills/validators';
 import { createYauzlPayloadValidator } from 'loopskills/validators';
@@ -116,7 +117,14 @@ export interface CreateAppOptions {
 
 /** Build the Hono app with injected dependencies (DIP, ADR-3). */
 export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
+  // Two handles on the same pool. `db` is for the routes that run before any workspace is
+  // known (distribution resolves it from a token, platform keys are control plane). Every
+  // route registered after `workspaceScope()` must use `scopedDb`: migration 0016 forces
+  // row-level security, and only the scoped pool sets `app.workspace_id` on the connection.
+  // Without it a non-superuser role has every write refused and every read come back empty.
   const db = createDb(opts.pool);
+  const scopedPool = tenantScopedPool(opts.pool);
+  const scopedDb = createDb(scopedPool);
   const logger = opts.logger ?? createJsonLogger();
 
   const app = new Hono<AppEnv>();
@@ -232,19 +240,19 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // publisher autenticado; registrada junto da distribuição (como estava), o Principal ainda
   // não foi resolvido e a rota respondia 404 para sempre.
   if (opts.distribution !== undefined) {
-    registerAdoptionRoutes(app, { adoptionFor: (ws: string) => createAdoptionStore(db, ws) });
+    registerAdoptionRoutes(app, { adoptionFor: (ws: string) => createAdoptionStore(scopedDb, ws) });
   }
 
   registerPublishingRoutes(app, {
-    channelsStoreFor: (ws) => createChannelsStore(db, ws),
-    bundlesStoreFor: (ws) => createBundlesStore(db, ws),
-    skillsStoreFor: (ws) => createSkillsStore(db, ws),
+    channelsStoreFor: (ws) => createChannelsStore(scopedDb, ws),
+    bundlesStoreFor: (ws) => createBundlesStore(scopedDb, ws),
+    skillsStoreFor: (ws) => createSkillsStore(scopedDb, ws),
   });
 
   registerSkillsRoutes(app, {
-    skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
-    revisionsStoreFor: (ws: string) => createRevisionsStore(db, ws),
-    operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
+    skillsStoreFor: (ws: string) => createSkillsStore(scopedDb, ws),
+    revisionsStoreFor: (ws: string) => createRevisionsStore(scopedDb, ws),
+    operationsStoreFor: (ws: string) => createOperationsStore(scopedDb, ws),
     queue: opts.queue,
     payloadValidator: opts.payloadValidator ?? createYauzlPayloadValidator(),
     secretScanner: opts.secretScanner ?? createSecretlintScanner(),
@@ -252,15 +260,15 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     reservationHours: opts.reservationHours ?? envReservationHours(),
     maxBodyBytes: opts.maxBodyBytes ?? envMaxBodyBytes(),
   });
-  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(db, ws) });
-  registerMembersRoutes(app, { membersStoreFor: (ws: string) => createMembersStore(db, ws) });
-  registerAdminKeysRoutes(app, { db, membersStoreFor: (ws: string) => createMembersStore(db, ws) });
-  registerVisibilityRoutes(app, { db, membersStoreFor: (ws: string) => createMembersStore(db, ws) });
+  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(scopedDb, ws) });
+  registerMembersRoutes(app, { membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
+  registerAdminKeysRoutes(app, { db: scopedDb, membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
+  registerVisibilityRoutes(app, { db: scopedDb, membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
   // M32 — o ciclo de vida é escrita de curadoria, ao lado da visibilidade e pelo mesmo motivo:
   // muda o que TODOS os agentes do workspace conseguem descobrir.
-  registerLifecycleRoutes(app, { db, logger });
+  registerLifecycleRoutes(app, { db: scopedDb, logger });
   registerWebhookEndpointRoutes(app, {
-    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(db, ws),
+    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(scopedDb, ws),
     logger,
     ...(opts.dnsResolver !== undefined ? { dnsResolver: opts.dnsResolver } : {}),
   });
@@ -270,7 +278,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // tenant); o que se cria por requisição é o closure que fixa o workspace. Montar o
   // dispatcher uma única vez no boot foi exatamente o que deixou a rota de descoberta
   // servindo o catálogo inteiro a qualquer tenant.
-  const retrieveExecutor = opts.retrieveExecutor ?? createPgExecutor(opts.pool);
+  const retrieveExecutor = opts.retrieveExecutor ?? createPgExecutor(scopedPool);
   const retrieveEmbedder = opts.embedder ?? selectEmbedder();
   // M34 — o diagnóstico de descobribilidade REUSA o retriever da busca: medir "esta skill é
   // achável?" com um mecanismo diferente do que a acha em produção mediria outra coisa.
