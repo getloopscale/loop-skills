@@ -205,6 +205,22 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
     expect(listed.bundles.find((b) => b.bundle_id === bundle_id)?.items).toEqual([]);
   });
 
+  it('a bundle item list naming a skill twice is refused and the contents stay put', async () => {
+    const criar = await app().request('/v1/bundles', json({ name: 'em-dobro' }));
+    const { bundle_id } = (await criar.json()) as { bundle_id: string };
+    await putItems(bundle_id, [{ skill_id: 'vendas', channel: 'stable' }]);
+
+    const res = await putItems(bundle_id, [
+      { skill_id: 'vendas', channel: 'stable' },
+      { skill_id: 'vendas', channel: 'beta' },
+    ]);
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: 'duplicate_skill', skill_id: 'vendas' });
+    const listed = (await (await app().request('/v1/bundles')).json()) as { bundles: { bundle_id: string; items: unknown[] }[] };
+    expect(listed.bundles.find((b) => b.bundle_id === bundle_id)?.items).toEqual([{ skill_id: 'vendas', channel: 'stable' }]);
+  });
+
   it('bundle items are listed with the same keys the update takes', async () => {
     const criar = await app().request('/v1/bundles', json({ name: 'ida-e-volta' }));
     const { bundle_id } = (await criar.json()) as { bundle_id: string };

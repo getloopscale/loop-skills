@@ -51,6 +51,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `prototype/` left the repository: interface study, 17 files, and a second pnpm workspace nobody publishes. This capability's UI is built in `loop-console/dashboard` (#88d4fa4)
 
 ### Fixed
+- **A failed save of bundle contents no longer empties the bundle.** The items were deleted and inserted as two statements, so an insert that failed left every holder of the bundle's tokens with nothing; the replacement is now one transaction. (#181)
+- **Bundle items naming the same skill twice answer 422 `duplicate_skill`** instead of 500. A bundle follows one channel per skill. (#182)
 - **Bundle contents can be saved back as they were read.** `GET /v1/bundles` listed each item as `skillId`, while `PUT /v1/bundles/:id/items` takes `skill_id`, so a client that edited a bundle with items was refused with 400. The listing now uses `skill_id`. (#175)
 - **Promoting a channel to a revision the skill does not have answers 422 `unknown_revision`.** The route accepted any `revision_id`, including one of another skill, and left the channel serving nothing. (#176)
 - **Bundle items naming a skill the workspace does not have answer 422 `unknown_skill`.** The contents were saved as sent. (#177)

@@ -156,6 +156,13 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
       if (typeof o.skill_id !== 'string' || o.skill_id === '' || typeof o.channel !== 'string' || o.channel === '') {
         return c.json({ error: 'invalid_request', details: 'each item needs skill_id and channel' }, 400);
       }
+      // A bundle holds each skill once, on one channel (bundle_items_pkey).
+      if (items.some((i) => i.skillId === o.skill_id)) {
+        return c.json(
+          { error: 'duplicate_skill', skill_id: o.skill_id, details: `skill "${o.skill_id}" appears more than once; a bundle follows one channel per skill` },
+          422,
+        );
+      }
       items.push({ skillId: o.skill_id, channel: o.channel });
     }
     // An item naming a skill the workspace does not have grants nothing and hides that from
