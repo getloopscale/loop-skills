@@ -127,6 +127,38 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
     expect((await recreate.json()) as { error: string }).toMatchObject({ error: 'reserved' });
   });
 
+  it('refuses a reserved name with details the console can show', async () => {
+    app = makeApp();
+    const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('gone-skill') }]);
+    await pollDone(app, ((await (await postSkill(app, 'gone-skill', zip)).json()) as { operation_id: string }).operation_id);
+    const del = await app.request('/v1/skills/gone-skill', { method: 'DELETE' });
+    await pollDone(app, ((await del.json()) as { operation_id: string }).operation_id);
+
+    const res = await postSkill(app, 'gone-skill', zip);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'reserved',
+      skill_id: 'gone-skill',
+      details: 'the name "gone-skill" belonged to a deleted skill and cannot be reused yet',
+    });
+  });
+
+  it('refuses a name already published with details the console can show', async () => {
+    app = makeApp();
+    const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('taken-skill') }]);
+    await pollDone(app, ((await (await postSkill(app, 'taken-skill', zip)).json()) as { operation_id: string }).operation_id);
+
+    const res = await postSkill(app, 'taken-skill', zip);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'already_exists',
+      skill_id: 'taken-skill',
+      details: 'a skill named "taken-skill" is already published in this workspace',
+    });
+  });
+
   it('updateMask: metadata-only and payload (new revision)', async () => {
     app = makeApp();
     const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('u-skill') }]);

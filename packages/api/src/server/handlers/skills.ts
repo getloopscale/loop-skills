@@ -275,10 +275,24 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
       }
       skillId = parseSkillId(typeof body.skill_id === 'string' ? body.skill_id : '');
       if (await deps.skillsStoreFor(workspaceOf(c)).isReserved(skillId)) {
-        return c.json({ error: 'reserved' }, 409);
+        return c.json(
+          {
+            error: 'reserved',
+            skill_id: skillId,
+            details: `the name "${skillId}" belonged to a deleted skill and cannot be reused yet`,
+          },
+          409,
+        );
       }
       if ((await deps.skillsStoreFor(workspaceOf(c)).getView(skillId)) !== undefined) {
-        return c.json({ error: 'already_exists' }, 409);
+        return c.json(
+          {
+            error: 'already_exists',
+            skill_id: skillId,
+            details: `a skill named "${skillId}" is already published in this workspace`,
+          },
+          409,
+        );
       }
       // `skillMd` avulso vale nas rotas de ESCRITA também — o AC3 do M30 pede `POST`, e
       // implementá-lo só no `:validate` daria um dry-run que aceita o que o publish recusa,
