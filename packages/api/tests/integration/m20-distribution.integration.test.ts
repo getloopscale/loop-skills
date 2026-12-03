@@ -139,4 +139,19 @@ describeIntegration('M20 — bundles e tokens de distribuição', () => {
     expect(grant?.bundleId).toBe(bundleId);
     expect((await s.get(bundleId))?.items).toEqual([{ skillId: 'sk_9', channel: 'stable' }]);
   });
+
+  it('a replacement that fails leaves the previous contents in place', async () => {
+    const s = storeA();
+    const bundleId = await s.create('atomic');
+    await s.setItems(bundleId, [{ skillId: 'sk_1', channel: 'stable' }]);
+
+    // The same skill twice breaks bundle_items_pkey on the insert, after the delete ran.
+    const replaced = s.setItems(bundleId, [
+      { skillId: 'sk_2', channel: 'stable' },
+      { skillId: 'sk_2', channel: 'beta' },
+    ]);
+
+    await expect(replaced).rejects.toThrow();
+    expect((await s.get(bundleId))?.items).toEqual([{ skillId: 'sk_1', channel: 'stable' }]);
+  });
 });
