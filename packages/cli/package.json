@@ -26,7 +26,7 @@
     "vitest": "^4.0.0"
   },
   "description": "CLI do loopskills — publicar, instalar e atualizar skills de agentes.",
-  "license": "Apache-2.0",
+  "license": "UNLICENSED",
   "files": [
     "dist"
   ],
