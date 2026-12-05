@@ -2,7 +2,7 @@
   "name": "loopskills-sdk",
   "version": "0.3.0",
   "description": "SDK for loopskills \u2014 discover and fetch skills, with workspace binding.",
-  "license": "Apache-2.0",
+  "license": "UNLICENSED",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/getloopscale/loop-skills.git",
