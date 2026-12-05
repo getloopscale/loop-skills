@@ -63,6 +63,9 @@ paths = [
   # não sobre o nosso, e afogaria o sinal. A zona é gitignored — nada dela chega ao remoto.
   '''knowledge-base/references/.*''',
   '''node_modules/.*''',
+  # pnpm 11 on the forge writes its store inside the workspace; like node_modules, it holds
+  # third-party package files, and the scan read them as 15 leaks (#190).
+  '''\.pnpm-store/.*''',
   '''dist/.*''',
   '''pnpm-lock\.yaml''',
   # O exemplo de env existe para DOCUMENTAR os nomes das variáveis; os valores são
