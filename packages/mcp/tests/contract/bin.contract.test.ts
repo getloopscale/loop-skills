@@ -167,3 +167,29 @@ describe('bin — handshake real contra o PROCESSO, não contra a fábrica', () 
   }, 30_000);
 });
 
+
+// getloopscale/loop-skills#188: `--help` ran the boot checks and exited 2, so a first-time user
+// could not learn how to start the server. Usage goes to stdout and the environment is not read.
+describe('bin --help', () => {
+  for (const flag of ['--help', '-h']) {
+    it(`${flag} prints the usage and exits 0 without LOOPSKILLS_REGISTRY or LOOPSKILLS_AUTH`, async () => {
+      const { stdout } = await execFileAsync(process.execPath, [BIN, flag], {
+        env: { ...process.env, LOOPSKILLS_REGISTRY: '', LOOPSKILLS_AUTH: '' },
+        timeout: 10_000,
+      });
+      expect(stdout).toContain('Usage: loopskills-mcp');
+      for (const word of ['--transport', 'stdio', 'streamable-http', '--host', '--port', '--tls-cert', '--tls-key',
+        'LOOPSKILLS_REGISTRY', 'LOOPSKILLS_AUTH']) {
+        expect(stdout).toContain(word);
+      }
+    });
+  }
+
+  it('an unknown --transport is refused in English', async () => {
+    const { code, stderr } = await rodar(['--transport', 'carrier-pigeon']);
+    expect(code).toBe(2);
+    expect(linhaDeErro(stderr)).toBe(
+      "loopskills mcp: --transport accepts 'stdio' or 'streamable-http', got 'carrier-pigeon'",
+    );
+  });
+});

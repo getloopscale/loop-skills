@@ -52,6 +52,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `prototype/` left the repository: interface study, 17 files, and a second pnpm workspace nobody publishes. This capability's UI is built in `loop-console/dashboard` (#88d4fa4)
 
 ### Fixed
+- `loopskills-mcp --help` and `-h` print the usage, the flags and the environment variables and exit 0, before any boot check. They used to run the checks and exit 2 on a machine with nothing configured. The remaining boot messages are in English (#188).
 - **Publishing a name that is taken now says why.** The 409 for a name that belonged to a deleted skill (`reserved`) and for a name already published (`already_exists`) carries `skill_id` and a `details` sentence, so the console can show it instead of "Could not publish." (#184)
 - **A failed save of bundle contents no longer empties the bundle.** The items were deleted and inserted as two statements, so an insert that failed left every holder of the bundle's tokens with nothing; the replacement is now one transaction. (#181)
 - **Bundle items naming the same skill twice answer 422 `duplicate_skill`** instead of 500. A bundle follows one channel per skill. (#182)

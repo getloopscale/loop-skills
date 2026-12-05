@@ -11,6 +11,26 @@ import { connectStreamableHttp } from './transports/streamable-http.js';
 const DEFAULT_HTTP_PORT = 18097;
 const DEFAULT_HTTP_HOST = '127.0.0.1';
 
+const USAGE = `Usage: loopskills-mcp [--transport stdio|streamable-http] [options]
+
+Serves skill discovery to an agent over MCP.
+
+  --transport stdio            (default) the agent launches this process and talks over stdin and
+                               stdout. Needs LOOPSKILLS_REGISTRY and LOOPSKILLS_AUTH.
+  --transport streamable-http  listens for the gateway, which sends each tenant's key as
+                               Authorization: Bearer. Needs LOOPSKILLS_REGISTRY only.
+  --host HOST                  address to listen on (streamable-http, default ${DEFAULT_HTTP_HOST})
+  --port PORT                  port to listen on (streamable-http, default ${String(DEFAULT_HTTP_PORT)})
+  --tls-cert FILE --tls-key FILE
+                               serve HTTPS (streamable-http); give both or neither
+  -h, --help                   print this text and exit
+
+Environment:
+  LOOPSKILLS_REGISTRY  base URL of the loopskills registry API
+  LOOPSKILLS_AUTH      the credential for the registry (stdio). It is read from the environment,
+                       never from an argument, so it does not show up in ps or shell history.
+`;
+
 const readFlag = (argv: readonly string[], name: string): string | undefined => {
   const i = argv.indexOf(name);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
@@ -41,9 +61,14 @@ const readFlag = (argv: readonly string[], name: string): string | undefined => 
  */
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  // Before any boot check: --help must work on a machine with nothing configured.
+  if (argv.includes('--help') || argv.includes('-h')) {
+    process.stdout.write(USAGE);
+    return;
+  }
   const transporte = readFlag(argv, '--transport') ?? 'stdio';
   if (transporte !== 'stdio' && transporte !== 'streamable-http') {
-    process.stderr.write(`loopskills mcp: --transport aceita 'stdio' ou 'streamable-http', recebi '${transporte}'\n`);
+    process.stderr.write(`loopskills mcp: --transport accepts 'stdio' or 'streamable-http', got '${transporte}'\n`);
     process.exit(2);
     return;
   }
@@ -104,10 +129,10 @@ async function main(): Promise<void> {
 
   // NADA em stdout além do protocolo. Um `console.log` aqui corromperia o fluxo JSON-RPC e o
   // agente veria uma falha de parse sem relação aparente com a causa.
-  process.stderr.write(`loopskills mcp: ligado a ${baseUrl}\n`);
+  process.stderr.write(`loopskills mcp: connected to ${baseUrl}\n`);
 }
 
 main().catch((err: unknown) => {
-  process.stderr.write(`loopskills mcp: falha ao subir: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.stderr.write(`loopskills mcp: failed to start: ${err instanceof Error ? err.message : String(err)}\n`);
   process.exit(1);
 });
