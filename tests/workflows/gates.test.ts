@@ -57,6 +57,29 @@ describe('security-sast.yml — escopo do scan', () => {
     expect(gitleaks.join('\n'), 'scan restrito a packages/').not.toMatch(/\/src\/packages/);
   });
 
+  // getloopscale/loop-skills#190: the forge reported "leaks found: 15" for months and the log
+  // never said which, so nobody could tell a real secret from noise. A red gate has to name each
+  // finding (rule and file), and the value must stay out of the log.
+  // #190, the cause: pnpm 11 on the forge writes its store inside the workspace
+  // (`.pnpm-store/v11/files/...`), and the scan of `/src` read third-party package files there as
+  // 15 leaks. The store is excluded like node_modules; our own files are not.
+  it('the secret scan skips the pnpm store and still reads our sources', () => {
+    const toml = readFileSync(join(ROOT, '.gitleaks.toml'), 'utf8');
+    const block = toml.slice(toml.indexOf('paths = ['), toml.indexOf(']', toml.indexOf('paths = [')));
+    const paths = [...block.matchAll(/'''(.+?)'''/g)].map((m) => new RegExp(m[1]!));
+    const skipped = (file: string): boolean => paths.some((re) => re.test(file));
+    expect(skipped('/src/.pnpm-store/v11/files/6c/f09c99e9f50cd319')).toBe(true);
+    expect(skipped('/src/packages/mcp/src/bin.ts')).toBe(false);
+    expect(skipped('/src/README.md')).toBe(false);
+  });
+
+  it('the secret scan names each finding in the log without printing the value', () => {
+    const raw = readRaw('security-sast.yml');
+    const command = raw.slice(raw.indexOf('dir /src'), raw.indexOf('\n', raw.indexOf('dir /src')));
+    expect(command).toMatch(/\s--redact(\s|$)/);
+    expect(command).toMatch(/\s(-v|--verbose)(\s|$)/);
+  });
+
   it('nenhum job usa `container:` (deixaria arquivos root-owned no workspace)', () => {
     const jobs = Object.entries(readDoc('security-sast.yml').jobs as Record<string, { container?: unknown }>);
     const offenders = jobs.filter(([, j]) => j.container !== undefined).map(([n]) => n);
