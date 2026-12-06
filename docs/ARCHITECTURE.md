@@ -80,6 +80,9 @@ Uma linha estruturada por requisição, com `trace_id` propagado pelo módulo do
 segunda implementação de propagação**: um segundo id quebraria a correlação entre HTTP,
 operação, job e webhook.
 
+There is no OpenTelemetry exporter: correlation across hops is by `trace_id` in the logs. See
+`docs/adr/0001-trace-id-in-logs-without-an-otel-exporter.md`.
+
 Latência agregada **por padrão de rota** (`/v1/skills/:id`), nunca por valor — agregar por
 identificador criaria uma série por skill, cardinalidade ilimitada.
 
