@@ -278,3 +278,20 @@ describe('o artefato publicado é EXECUTADO antes de a tag mover', () => {
     },
   );
 });
+
+describe('publish.yml — the integration gate receives what it needs', () => {
+  it('passes OPENAI_API_KEY to the reusable integration workflow, which declares it', () => {
+    // getloopscale/loop-skills#197: the real-embedder latency gate fails loudly without
+    // OPENAI_API_KEY, on purpose. A reusable workflow sees only the secrets its caller passes,
+    // so the PR run (which has the key) passed and the develop publish (which called the same
+    // file through workflow_call) failed on every push, holding the image back.
+    const caller = readDoc('publish.yml').jobs['gate-integration'];
+    expect(caller.secrets, 'gate-integration passes no secrets').toBeTypeOf('object');
+    expect(caller.secrets.OPENAI_API_KEY).toBe('${{ secrets.OPENAI_API_KEY }}');
+
+    const declared = (triggers(readDoc('integration.yml')).workflow_call ?? {}) as {
+      secrets?: Record<string, { required?: boolean }>;
+    };
+    expect(declared.secrets?.OPENAI_API_KEY?.required, 'integration.yml must require the key it reads').toBe(true);
+  });
+});

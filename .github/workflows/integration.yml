@@ -12,6 +12,12 @@ on:
   # silêncio — o portão que autoriza a imagem NÃO CONSEGUIA reprovar regressão de integração,
   # por construção. O reconciliador leva essa imagem ao app-dev a cada ~5 min.
   workflow_call:
+    # A reusable workflow sees only the secrets its caller passes. Without this declaration
+    # publish.yml could not hand over the key, and the real-embedder gate failed every develop
+    # publish while the PR run of this same file passed (#197).
+    secrets:
+      OPENAI_API_KEY:
+        required: true
   # PR TRIGGER — restored 2026-08-15, and the exception belongs to this repo.
   #
   # The 2026-08-08 removal was applied across the whole umbrella. Everywhere else
