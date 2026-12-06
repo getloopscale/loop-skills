@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-06
+
 ### Security
 - The production tree no longer resolves versions with known advisories: `hono` moves to 4.13.23 and `@hono/node-server` to 2.1.11, both for the API and for the copy the MCP SDK pulls in, and the MCP SDK's express resolves `qs` 6.17.1, `ip-address` 10.7.7 and `fast-uri` 3.1.9. The fixes cover the `serveStatic` path decoding and backslash separator in `@hono/node-server`, and the `csrf`, `mount`, RegExpRouter, `validator` and `parseBody` issues in `hono`. `pnpm audit --prod` exits 0. (#126)
 - The development toolchain no longer resolves versions with HIGH advisories: brace-expansion 5.1.2, js-yaml 4.3.2 (both through eslint), and vite 8.4.1 with postcss 8.5.34, nanoid 3.3.20 and source-map-js 1.3.0 (through vitest). `pnpm audit --audit-level=high` on the full tree exits 0. None of these reach the published image. (#151)
