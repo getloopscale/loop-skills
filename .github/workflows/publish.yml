@@ -76,6 +76,9 @@ jobs:
     # teste passava, a dependência estava lá, e o portão não rodava.
     if: ${{ always() && (needs.guard-release-on-main.result == 'success' || needs.guard-release-on-main.result == 'skipped') }}
     uses: ./.github/workflows/integration.yml
+    # Only the key the real-embedder gate reads, not `secrets: inherit` (#197).
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
   image:
     needs: [gate-ci, gate-integration]
