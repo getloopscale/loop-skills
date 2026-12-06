@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /v1/admin/keys` lists the workspace's API keys for admins, with `key_id`, `user_id`, `scopes`, `create_time`, `expires_at` and `revoked_at`, newest first. The key id used to appear only in the creation response, so a key whose id was not kept could not be revoked through the API. The listing never returns the token or its hash. (#113)
 - **The image is also published to Amazon ECR**, the registry the platform pulls from, tagged with the full commit SHA, on every publish run. The ECR copy is keyless-signed and its signature verified like the GHCR one; GHCR publishing is unchanged. The shared build workflow is pinned to a version that requires the `attestations: write` scope, which the image job now grants. (getloopscale/loop-runtime#470)
 
 - **`GET /v1/health/ready`**, and `service` on the liveness body. The service answered liveness only — during a rolling deploy an instance whose Postgres or queue had not resolved answered 200, the orchestrator read that as ready, and traffic landed on it. Readiness probes both dependencies and names what it checked; it answers 503 when one is unavailable, while liveness stays 200 so a healthy process is not restarted over a dependency it cannot fix. (B-119)
