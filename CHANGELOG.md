@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /v1/operations/{id}` returns `done`, which is `true` once the operation reaches `ACTIVE` (succeeded) or `FAILED`, the two states it never leaves. A client polling for completion had no way to know `ACTIVE` was final without reading the contract source. `loopskills` exports the same list as `TERMINAL_OPERATION_STATES` and `isTerminalOperationState`, and `docs/ARCHITECTURE.md` documents the webhook as the primary completion signal. (#112)
 - `GET /v1/admin/keys` lists the workspace's API keys for admins, with `key_id`, `user_id`, `scopes`, `create_time`, `expires_at` and `revoked_at`, newest first. The key id used to appear only in the creation response, so a key whose id was not kept could not be revoked through the API. The listing never returns the token or its hash. (#113)
 - **The image is also published to Amazon ECR**, the registry the platform pulls from, tagged with the full commit SHA, on every publish run. The ECR copy is keyless-signed and its signature verified like the GHCR one; GHCR publishing is unchanged. The shared build workflow is pinned to a version that requires the `attestations: write` scope, which the image job now grants. (getloopscale/loop-runtime#470)
 

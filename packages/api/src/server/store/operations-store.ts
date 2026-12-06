@@ -1,4 +1,9 @@
-import { type Operation, type OperationState, OperationStateSchema } from 'loopskills/contract';
+import {
+  isTerminalOperationState,
+  type Operation,
+  type OperationState,
+  OperationStateSchema,
+} from 'loopskills/contract';
 import { operations } from 'loopskills/db';
 import { and, eq } from 'drizzle-orm';
 
@@ -39,11 +44,13 @@ function toOperation(row: {
   state: string;
   error: string | null;
 }): Operation {
+  const state = OperationStateSchema.parse(row.state);
   return {
     operation_id: row.operationId,
     skill_id: row.skillId,
     type: row.type,
-    state: OperationStateSchema.parse(row.state),
+    state,
+    done: isTerminalOperationState(state),
     error: row.error,
   };
 }

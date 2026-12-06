@@ -65,6 +65,26 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
     expect(count.rows[0]?.count).toBe('1'); // exactly one operation row
   });
 
+  it('GET /v1/operations/:id says whether the operation is done', async () => {
+    // A client that polls has to know when to stop. ACTIVE and FAILED are final; reading that
+    // from the state name alone needed the contract source.
+    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    const ops = createOperationsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
+    const read = async (id: string) =>
+      (await (await app.request(`/v1/operations/${id}`)).json()) as { state: string; done: boolean };
+
+    await ops.create({ operationId: 'op_running', skillId: 'running', type: 'create_skill', initialState: 'CREATING' });
+    expect(await read('op_running')).toMatchObject({ state: 'CREATING', done: false });
+
+    await ops.create({ operationId: 'op_ok', skillId: 'ok', type: 'create_skill', initialState: 'UPDATING' });
+    await ops.updateState('op_ok', 'ACTIVE');
+    expect(await read('op_ok')).toMatchObject({ state: 'ACTIVE', done: true });
+
+    await ops.create({ operationId: 'op_bad', skillId: 'bad', type: 'create_skill', initialState: 'DELETING' });
+    await ops.updateState('op_bad', 'FAILED', 'boom');
+    expect(await read('op_bad')).toMatchObject({ state: 'FAILED', done: true });
+  });
+
   it('worker marks a business-rule failure FAILED without retry, and is idempotent on terminal ops', async () => {
     const db = createDb(getPool());
     const ops = createOperationsStore(db, DEFAULT_WORKSPACE_ID);
