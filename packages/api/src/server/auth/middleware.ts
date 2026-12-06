@@ -7,6 +7,7 @@ import {
 } from 'loopskills';
 import { type Context, type MiddlewareHandler, type Next } from 'hono';
 
+import { type Logger } from '../logger.js';
 import { type AppEnv } from '../principal-context.js';
 
 export interface AuthMiddlewareDeps {
@@ -18,6 +19,19 @@ export interface AuthMiddlewareDeps {
    * abre por omissão de configuração é a que fica aberta.
    */
   readonly authRequired?: boolean;
+  /** Where the cause of a 503 goes: the response body never carries it. */
+  readonly logger: Logger;
+}
+
+/**
+ * What the log may say about a failed verification. A query error from drizzle carries the
+ * parameters of the query, and the one that matters here is the hash of the presented token:
+ * the log gets the cause when there is one, and never the text after `params:`.
+ */
+function describeVerifierFailure(err: unknown): string {
+  const failure = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+  const text = failure instanceof Error ? `${failure.name}: ${failure.message}` : String(failure);
+  return text.split('\nparams:')[0] ?? text;
 }
 
 /** Extrai o token de `Authorization: Bearer <token>`, ou `null`. */
@@ -53,7 +67,13 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     let principal: Principal | null;
     try {
       principal = await deps.verifier.resolvePrincipal(token);
-    } catch {
+    } catch (err) {
+      // Without this line the cause existed nowhere: staging answered every request with 503
+      // for an hour and the log of the service had no trace of why (#165).
+      deps.logger.error(
+        { erro: describeVerifierFailure(err), path: c.req.path },
+        'could not resolve the credential of the request, answering 503 auth_unavailable',
+      );
       // 503, NUNCA acesso: quando o backend de auth cai, "não sei quem é" precisa negar.
       // O erro original não vai no corpo — ele carrega detalhe de infraestrutura, e a
       // mensagem de indisponibilidade não deve virar canal de vazamento.

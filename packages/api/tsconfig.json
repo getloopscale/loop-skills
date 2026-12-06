@@ -4,6 +4,6 @@
     "noEmit": true,
     "declaration": false
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "eval/**/*.ts"],
   "exclude": ["dist", "node_modules"]
 }

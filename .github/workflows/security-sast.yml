@@ -6,6 +6,20 @@
 name: Security SAST
 
 on:
+  # PR TRIGGER — restored 2026-08-15, and the exception belongs to this repo.
+  #
+  # The 2026-08-08 removal was applied across the whole umbrella. Everywhere else
+  # it is harmless: no other repo has branch protection at all (the plan does not
+  # offer it on a private repository — measured: 403 on loopguardrails, loopmem,
+  # looprag, looptrace, loopprompt). This one is PUBLIC and enforces three
+  # REQUIRED checks, so the same removal produced a state nobody asked for: a
+  # required check that can no longer report on a PR leaves every PR BLOCKED
+  # forever. Measured on #154.
+  #
+  # The owner decision behind the removal was about `push` on `workspace` ("the
+  # pipeline must not be triggered by a commit on workspace") — that one stands
+  # and the push trigger stays out. Only the PR trigger comes back, because it is
+  # the event this repository's protection assumes.
   pull_request:
     branches: [develop, main]
   push:
@@ -32,7 +46,7 @@ concurrency:
 jobs:
   semgrep:
     name: semgrep (TypeScript / OWASP) + gitleaks
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     # Medido no loopmem: ~3 min para os dois scans. 15 cobre pull de imagem em runner frio.
     timeout-minutes: 15
     steps:
@@ -79,12 +93,12 @@ jobs:
       # Bloquear o pipeline por CVE de linter treina o time a ignorar o gate — e um gate
       # ignorado não protege nada. O que chega ao usuário é a árvore de produção, e É ELA
       # que reprova o build aqui.
-      - name: Audit de dependências de produção (bloqueante)
+      - name: Audit production dependencies (blocking)
         run: pnpm audit --prod --audit-level=high
 
       # A árvore completa fica visível sem derrubar o build: quem for atualizar o toolchain
       # vê o débito no log em vez de descobrir por acaso.
-      - name: Audit da árvore completa (informativo)
+      - name: Audit the full tree (informational)
         continue-on-error: true
         run: pnpm audit --audit-level=high
 
@@ -97,7 +111,10 @@ jobs:
         #
         # Varre a árvore de trabalho (não o histórico) com `.gitleaks.toml`. Regra 9: gitleaks
         # é o scanner consagrado; não reinventado.
+        #
+        # `--redact -v` lists the rule and the file of each finding with the value masked. Without
+        # them a red gate only said "leaks found: 15" and nobody could tell a secret from noise (#190).
         run: |
           docker run --rm -v "$PWD:/src" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /src --config /src/.gitleaks.toml --no-banner --exit-code 1
+            dir /src --config /src/.gitleaks.toml --no-banner --redact -v --exit-code 1

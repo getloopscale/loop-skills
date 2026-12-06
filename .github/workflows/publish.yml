@@ -38,13 +38,13 @@ jobs:
   # qualquer publicaria uma "release" que nunca passou pelo gate de release.
   guard-release-on-main:
     if: startsWith(github.ref, 'refs/tags/')
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
-      - name: A tag aponta para um commit contido em main?
+      - name: Does the tag point at a commit contained in main?
         run: |
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -76,6 +76,9 @@ jobs:
     # teste passava, a dependência estava lá, e o portão não rodava.
     if: ${{ always() && (needs.guard-release-on-main.result == 'success' || needs.guard-release-on-main.result == 'skipped') }}
     uses: ./.github/workflows/integration.yml
+    # Only the key the real-embedder gate reads, not `secrets: inherit` (#197).
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 
   image:
     needs: [gate-ci, gate-integration]
@@ -97,10 +100,44 @@ jobs:
     # CADA gate declarado em `needs` precisa ser vetado à mão, aqui. `tests/workflows/gates.test.ts`
     # trava isso: acrescentar um `needs` sem o veto correspondente deixa a suíte vermelha.
     if: ${{ always() && needs.gate-ci.result == 'success' && needs.gate-integration.result == 'success' }}
-    uses: ./.github/workflows/build-publish.yml
+    # The reusable declares these scopes, and GitHub refuses at startup — with no log — a
+    # reusable that asks for more than its caller grants (getloopscale/engine#436). `attestations` is
+    # for its GitHub-native provenance; `id-token` signs with cosign and assumes the ECR publish
+    # role.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    # The central build of every sibling service (loopmem, looprag, looptrace), on the commit that
+    # passes sign, verify and trivy as strings: an older pin skips the Trivy gate on the company
+    # forge without a word (getloopscale/loop-runtime#289). The image is built on the forge,
+    # which publishes to its own registry, the one staging pulls from.
+    uses: getloopscale/loop-runtime/.github/workflows/build-publish.yml@dc5da50ea17c645de0b88223a5f38b10e9ee1e89 # develop
     with:
       image: loopskills
       dockerfile: Dockerfile
-      sign: true
-      verify: true
-      trivy: true
+      context: .
+      sign: "true"
+      # The signature is still produced; a cross-repository call never matches the SAN the
+      # verification builds from the caller's path, so `verify` stays off, as in loopmem.
+      verify: "false"
+      trivy: "true"
+      # GET /v1/version reads these (Dockerfile, runtime stage). A branch build is named after its
+      # commit, as its image tag is; the build time is the commit's.
+      build_args: |
+        LOOPSKILLS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('develop-{0}', github.sha) }}
+        LOOPSKILLS_GIT_SHA=${{ github.sha }}
+        LOOPSKILLS_BUILD_TIME=${{ github.event.head_commit.timestamp || 'unknown' }}
+      # Amazon ECR, the registry the platform pulls from, by the full commit SHA tag
+      # (getloopscale/engine#470). Both are repository VARIABLES; unset, the reusable skips ECR and
+      # GHCR publishes as before. The account id is never fixed in text.
+      ecr_registry: ${{ vars.ECR_REGISTRY }}
+      aws_role_arn: ${{ vars.AWS_IMAGE_PUBLISH_ROLE_ARN }}
+    # The company forge's registry credentials: the reusable reads them only when the organization
+    # variable FORGE_HOST is set.
+    secrets:
+      FORGE_USERNAME: ${{ secrets.FORGE_USERNAME }}
+      FORGE_TOKEN: ${{ secrets.FORGE_TOKEN }}
+      # No `runner:` input: the reusable defaults to '["ubuntu-latest"]', the same runner as
+      # every job in this repo, and repeating the default would only be a second copy to drift.

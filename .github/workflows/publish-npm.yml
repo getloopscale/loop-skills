@@ -27,18 +27,14 @@ permissions:
 jobs:
   publish:
     name: publica no npm
-    # GitHub-hosted, e NÃO a frota Blacksmith que o resto do repo usa. Não é preferência:
-    # o npm recusa provenance de runner que não seja dele. Medido na tag v0.11.3:
+    # GitHub-hosted, like every job in this repo — and here it is also a requirement: npm
+    # refuses provenance from a runner it does not host. Measured on tag v0.11.3:
     #
     #   [E422] Error verifying sigstore provenance bundle: Unsupported GitHub Actions
     #   runner environment: "self-hosted". Only "github-hosted" runners are supported
     #   when publishing with provenance.
     #
-    # A attestation deriva da identidade OIDC do runner, e a Blacksmith se apresenta como
-    # `self-hosted` — o npm não tem como atestar o que não controla. As alternativas eram
-    # perder a provenance (que é metade do motivo deste workflow existir, ver #116) ou
-    # mover só ESTE job. O job é curto — instalar, buildar e publicar — então o custo do
-    # runner GitHub é desprezível perto de publicar sem cadeia de custódia.
+    # Moving this job to a self-hosted runner would lose the provenance (#116).
     runs-on: ubuntu-latest
     # Teto explícito: o default do GitHub é 360 min, e um publish pendurado seguraria um
     # runner por seis horas. O invariante que exige isto foi escrito no M10 — e este
@@ -58,14 +54,14 @@ jobs:
       # Falha ANTES de qualquer publish quando não há credencial. Sem este passo a ausência
       # do secret chega ao registry como `E404 Not Found`, que se lê como "o pacote não
       # existe" — foi o disfarce que sustentou oito falhas seguidas (#116).
-      - name: exige credencial de publicação
+      - name: require a publish credential
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -z "$NPM_TOKEN" ]; then
             echo "::error::secrets.NPM_TOKEN ausente neste repositorio."
             echo "Sem ele o npm responde 404 (nao 401) e a falha se disfarca de 'pacote inexistente'."
-            echo "Configure com: gh secret set NPM_TOKEN -R getloopscale/loop-skills"
+            echo "Configure com: gh secret set NPM_TOKEN -R getloopscale/loopskills"
             exit 1
           fi
 
@@ -79,8 +75,15 @@ jobs:
       # entrega. Substitui os dois `test -f` anteriores, que checavam só a presença do JS de
       # dois pacotes — e por isso deixaram passar `sdk` e `mcp` com `types` apontando para um
       # `.d.ts` que o build nunca emitiu (#115).
-      - name: portão de artefato — manifesto vs tarball
+      - name: artifact gate — manifest vs tarball
         run: node scripts/check-publish-artifacts.mjs
+
+      # Recusa publicar uma SUPERFÍCIE que ninguém aprovou. O portão acima olha quais ARQUIVOS
+      # chegam ao consumidor; este olha quais NOMES e quais CAMPOS. Sem ele, renomear um export
+      # sobe como patch e quebra o `tsc` de quem está no `^x.y` — e o npm não permite unpublish
+      # depois de 72h. Roda DEPOIS do build porque o nível de campo lê os `.d.ts` emitidos.
+      - name: API surface gate — published names and fields
+        run: pnpm run test:repo
 
       # `--no-git-checks` porque o publish roda a partir da tag, com a árvore limpa que o
       # checkout produziu; o pnpm reclamaria de HEAD destacado sem isso.

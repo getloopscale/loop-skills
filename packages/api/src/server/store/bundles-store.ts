@@ -132,13 +132,17 @@ export function createBundlesStore(db: Db, workspaceId: string): BundlesStore {
     },
 
     async setItems(bundleId, items) {
-      await db
-        .delete(bundleItems)
-        .where(and(eq(bundleItems.workspaceId, workspaceId), eq(bundleItems.bundleId, bundleId)));
-      if (items.length === 0) return;
-      await db
-        .insert(bundleItems)
-        .values(items.map((i) => ({ workspaceId, bundleId, skillId: i.skillId, channel: i.channel })));
+      // One transaction: a failed insert after the delete left the bundle empty for every
+      // holder of its tokens.
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(bundleItems)
+          .where(and(eq(bundleItems.workspaceId, workspaceId), eq(bundleItems.bundleId, bundleId)));
+        if (items.length === 0) return;
+        await tx
+          .insert(bundleItems)
+          .values(items.map((i) => ({ workspaceId, bundleId, skillId: i.skillId, channel: i.channel })));
+      });
     },
 
     async mintToken(bundleId, opts) {

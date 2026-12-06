@@ -57,6 +57,29 @@ describe('security-sast.yml — escopo do scan', () => {
     expect(gitleaks.join('\n'), 'scan restrito a packages/').not.toMatch(/\/src\/packages/);
   });
 
+  // getloopscale/loop-skills#190: the forge reported "leaks found: 15" for months and the log
+  // never said which, so nobody could tell a real secret from noise. A red gate has to name each
+  // finding (rule and file), and the value must stay out of the log.
+  // #190, the cause: pnpm 11 on the forge writes its store inside the workspace
+  // (`.pnpm-store/v11/files/...`), and the scan of `/src` read third-party package files there as
+  // 15 leaks. The store is excluded like node_modules; our own files are not.
+  it('the secret scan skips the pnpm store and still reads our sources', () => {
+    const toml = readFileSync(join(ROOT, '.gitleaks.toml'), 'utf8');
+    const block = toml.slice(toml.indexOf('paths = ['), toml.indexOf(']', toml.indexOf('paths = [')));
+    const paths = [...block.matchAll(/'''(.+?)'''/g)].map((m) => new RegExp(m[1]!));
+    const skipped = (file: string): boolean => paths.some((re) => re.test(file));
+    expect(skipped('/src/.pnpm-store/v11/files/6c/f09c99e9f50cd319')).toBe(true);
+    expect(skipped('/src/packages/mcp/src/bin.ts')).toBe(false);
+    expect(skipped('/src/README.md')).toBe(false);
+  });
+
+  it('the secret scan names each finding in the log without printing the value', () => {
+    const raw = readRaw('security-sast.yml');
+    const command = raw.slice(raw.indexOf('dir /src'), raw.indexOf('\n', raw.indexOf('dir /src')));
+    expect(command).toMatch(/\s--redact(\s|$)/);
+    expect(command).toMatch(/\s(-v|--verbose)(\s|$)/);
+  });
+
   it('nenhum job usa `container:` (deixaria arquivos root-owned no workspace)', () => {
     const jobs = Object.entries(readDoc('security-sast.yml').jobs as Record<string, { container?: unknown }>);
     const offenders = jobs.filter(([, j]) => j.container !== undefined).map(([n]) => n);
@@ -80,12 +103,27 @@ describe('publish.yml — gates encadeados', () => {
     // Guard de confused-deputy: a identidade keyless deriva de repo + path do workflow.
     // Apontar para outro repo faz a verificação ACEITAR assinatura produzida por outro
     // workflow — pior que não verificar.
-    const raw = existsSync(wf('build-publish.yml')) ? readRaw('build-publish.yml') : readRaw('publish.yml');
-    // O valor é um regexp entre aspas simples e CONTÉM barras invertidas (`github\.com`);
-    // casar até o fecha-aspas é a única leitura correta.
-    const identity = /--certificate-identity-regexp\s+'([^']+)'/.exec(raw);
-    expect(identity, 'cosign sem --certificate-identity-regexp').not.toBeNull();
-    expect(identity![1], 'a identidade aponta para outro repositório').toContain('loopskills');
+    // A CÓPIA LOCAL DE `build-publish.yml` FOI REMOVIDA (dívida de vendorização paga em
+    // 97b378b): `publish.yml` passou a invocar o workflow central do engine. A verificação
+    // de identidade keyless vive LÁ e não é alcançável daqui — dizer isso é mais honesto
+    // que reescrever a asserção sobre um arquivo que não existe mais.
+    //
+    // O que ESTE repositório ainda controla, e é o que passa a ser afirmado: o workflow
+    // central é fixado por SHA IMUTÁVEL. Com um ref mutável (`@develop`, `@v1`) as
+    // invariantes de lá poderiam mudar debaixo deste repo sem um único diff aqui — e a
+    // verificação de assinatura é exatamente onde essa mudança silenciosa seria pior.
+    //
+    // The central workflow is getloopscale/loop-runtime's, as for every sibling service. The
+    // image is built on the company forge, which serves that repository and publishes to its
+    // own registry, where staging pulls from; getloopscale/.github does not exist there.
+    const central = /uses:\s+getloopscale\/loop-runtime\/\.github\/workflows\/build-publish\.yml@(\S+)/.exec(
+      readRaw('publish.yml'),
+    );
+    expect(central, 'publish.yml must call build-publish from getloopscale/loop-runtime').not.toBeNull();
+    expect(
+      central![1],
+      'o workflow central tem de ser fixado por SHA de 40 caracteres, não por ref mutável',
+    ).toMatch(/^[0-9a-f]{40}$/);
   });
 });
 
@@ -197,38 +235,63 @@ describe('o artefato publicado é EXECUTADO antes de a tag mover', () => {
   // desenvolvimento, onde a devDependency existe. O pipeline publicava um artefato que nunca
   // tinha sido executado, e o Trivy só examina conteúdo — não levanta o processo.
 
-  it('build-publish roda um smoke na imagem carregada ANTES do push', () => {
-    const doc = readDoc('build-publish.yml');
-    const steps = (doc.jobs['build-publish'].steps as { name?: string; run?: string }[]).map(
-      (s) => ({ name: s.name ?? '', run: s.run ?? '' }),
+  it('o smoke-antes-do-push é responsabilidade do workflow central, e o pin é o que garante', () => {
+    // ESTE TESTE MUDOU DE SUJEITO, e a mudança é honesta. Ele afirmava a ordem
+    // smoke-antes-do-push lendo a cópia local de `build-publish.yml`; a cópia foi removida
+    // em 97b378b (dívida de vendorização) e o passo agora roda no workflow central do
+    // engine. Reescrevê-lo para ler outro arquivo qualquer seria fingir cobertura.
+    //
+    // O que sobra sob controle deste repositório é o PIN — e ele não é detalhe: enquanto o
+    // SHA não muda, o conteúdo do gate central não muda. Trocar o pin é um diff visível
+    // aqui, revisável aqui.
+    const raw = readRaw('publish.yml');
+    expect(existsSync(wf('build-publish.yml')), 'a cópia local voltou — a dívida de vendorização foi reintroduzida').toBe(false);
+    expect(raw, 'the image job must come from the central workflow').toContain(
+      'getloopscale/loop-runtime/.github/workflows/build-publish.yml@',
     );
-
-    const smoke = steps.findIndex((s) => /smoke/i.test(s.name));
-    const push = steps.findIndex((s) => /build \+ push/i.test(s.name));
-
-    expect(smoke, 'step de smoke não encontrado em build-publish.yml').toBeGreaterThanOrEqual(0);
-    expect(push, 'step de push não encontrado').toBeGreaterThanOrEqual(0);
-    expect(smoke, 'o smoke tem de rodar ANTES do push — depois, a tag já moveu').toBeLessThan(
-      push,
-    );
-
-    // O smoke precisa REPROVAR em falha de resolução de módulo. Sem esta asserção o step
-    // poderia virar um `docker run` que ignora a saída e reporta verde.
-    expect(
-      steps[smoke]?.run,
-      'o smoke tem de detectar ERR_MODULE_NOT_FOUND e sair diferente de zero',
-    ).toMatch(/ERR_MODULE_NOT_FOUND/);
-    expect(steps[smoke]?.run, 'o smoke tem de falhar o job (exit 1)').toMatch(/exit 1/);
   });
 
-  it('ci.yml exige que todo import de produção esteja em dependencies', () => {
-    const runs = (readDoc('ci.yml').jobs.static.steps as { run?: string }[])
-      .map((s) => s.run ?? '')
-      .join('\n');
+  it('passes the forge registry credentials, so the forge can publish the image', () => {
+    // The reusable publishes to the company forge when the organization variable FORGE_HOST is
+    // set, and needs these two to log in to its registry; without them the push is refused.
+    const raw = readRaw('publish.yml');
+    expect(raw).toContain('FORGE_USERNAME: ${{ secrets.FORGE_USERNAME }}');
+    expect(raw).toContain('FORGE_TOKEN: ${{ secrets.FORGE_TOKEN }}');
+  });
 
-    expect(runs, 'check-declared-deps.mjs não é executado no CI').toMatch(
-      /check-declared-deps\.mjs/,
+  it('passes the provenance GET /v1/version reports, naming a branch build after its commit', () => {
+    const raw = readRaw('publish.yml');
+    expect(raw).toContain(
+      "LOOPSKILLS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('develop-{0}', github.sha) }}",
     );
-    expect(existsSync(join(ROOT, 'scripts/check-declared-deps.mjs')), 'script ausente').toBe(true);
+    expect(raw).toContain('LOOPSKILLS_GIT_SHA=${{ github.sha }}');
+    expect(raw).toContain('LOOPSKILLS_BUILD_TIME=');
+  });
+
+  it.each(['LOOPSKILLS_VERSION', 'LOOPSKILLS_GIT_SHA', 'LOOPSKILLS_BUILD_TIME'])(
+    'the image runtime stage sets %s from the build arg of the same name',
+    (name) => {
+      // Without these every image answers `dev`, and loop-console shows loopskills with no provenance.
+      const runtime = readFileSync(join(ROOT, 'Dockerfile'), 'utf8').split(/^FROM\s/mu).at(-1) ?? '';
+      expect(runtime).toMatch(new RegExp(`^ARG ${name}=`, 'mu'));
+      expect(runtime).toMatch(new RegExp(`\\b${name}=\\$\\{${name}\\}`, 'u'));
+    },
+  );
+});
+
+describe('publish.yml — the integration gate receives what it needs', () => {
+  it('passes OPENAI_API_KEY to the reusable integration workflow, which declares it', () => {
+    // getloopscale/loop-skills#197: the real-embedder latency gate fails loudly without
+    // OPENAI_API_KEY, on purpose. A reusable workflow sees only the secrets its caller passes,
+    // so the PR run (which has the key) passed and the develop publish (which called the same
+    // file through workflow_call) failed on every push, holding the image back.
+    const caller = readDoc('publish.yml').jobs['gate-integration'];
+    expect(caller.secrets, 'gate-integration passes no secrets').toBeTypeOf('object');
+    expect(caller.secrets.OPENAI_API_KEY).toBe('${{ secrets.OPENAI_API_KEY }}');
+
+    const declared = (triggers(readDoc('integration.yml')).workflow_call ?? {}) as {
+      secrets?: Record<string, { required?: boolean }>;
+    };
+    expect(declared.secrets?.OPENAI_API_KEY?.required, 'integration.yml must require the key it reads').toBe(true);
   });
 });

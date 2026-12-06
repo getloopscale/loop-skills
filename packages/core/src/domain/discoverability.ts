@@ -11,7 +11,7 @@
  *
  * **Nada aqui executa a skill.** Não invoca script, não abre sandbox, não carrega runtime — a
  * fronteira "execução é responsabilidade do LoopZero" permanece intacta, e este módulo é puro:
- * recebe metadados e vizinhas já medidas, devolve diagnóstico.
+ * recebe metadados e neighbours já medidas, devolve diagnóstico.
  */
 
 /** Vocabulário FECHADO de causas. Um rótulo novo é decisão de produto, não detalhe de código. */
@@ -28,21 +28,39 @@ export type DiscoverabilityCause =
   (typeof DISCOVERABILITY_CAUSES)[keyof typeof DISCOVERABILITY_CAUSES];
 
 /** Uma skill do acervo e o quanto ela se parece com a candidata. */
-export interface CandidataVizinha {
+export interface NeighbourCandidate {
   readonly skillId: string;
   /** 0..1 — quanto maior, mais as duas disputam a mesma consulta. */
-  readonly similaridade: number;
+  readonly similarity: number;
 }
 
-export interface EntradaDiagnostico {
+/**
+ * O estado de publicação da candidata — e, só quando published, se a revisão tem vetor.
+ *
+ * União discriminada em vez de um `hasEmbedding: boolean` porque **"não published e com vetor"
+ * não existe**: vetor é propriedade de uma revisão, e um rascunho não tem revisão. Com o booleano
+ * plano esse estado era representável, e a consequência apareceu em produção — a tela de autoria
+ * mandava `false` para um rascunho e o diagnóstico o acusava de não ter vetor (loopskills#144).
+ *
+ * A distinção não é formal: ela muda qual pergunta está sendo respondida.
+ *
+ * | | Pergunta do autor | `no_embedding` significa |
+ * |---|---|---|
+ * | rascunho | "minha descrição está boa?" | nada — ele não tem revisão |
+ * | published | "por que não me acham?" | achado real: a ingestão falhou ou não rodou |
+ */
+export type RevisionState =
+  | { readonly published: false }
+  | { readonly published: true; readonly hasVector: boolean };
+
+export interface DiscoverabilityInput {
   readonly name: string;
   readonly description: string;
-  /** Se a revisão vigente tem vetor. Ausência de vetor não é ausência de skill. */
-  readonly hasEmbedding: boolean;
-  readonly vizinhas: readonly CandidataVizinha[];
+  readonly revision: RevisionState;
+  readonly neighbours: readonly NeighbourCandidate[];
 }
 
-export interface Diagnostico {
+export interface DiscoverabilityReport {
   readonly discoverable: boolean;
   readonly causes: DiscoverabilityCause[];
   /** O que FAZER, por causa. Sem isto o autor lê o rótulo e continua sem o próximo passo. */
@@ -66,7 +84,7 @@ const PISO_DESCRICAO = 60;
 /**
  * Acima disto, duas skills disputam a mesma consulta.
  *
- * HEURÍSTICO. `0.90` é alto de propósito: abaixo dele, similaridade semântica é o normal num
+ * HEURÍSTICO. `0.90` é alto de propósito: abaixo dele, similarity semântica é o normal num
  * acervo coeso — skills do mesmo domínio SE PARECEM, e acusar isso transformaria coesão em
  * defeito.
  */
@@ -79,7 +97,7 @@ const PISO_COLISAO = 0.9;
  * descobrir a seguinte — um ciclo de publicação por defeito. A ordem é fixa para que o relatório
  * não dance entre execuções.
  */
-export function diagnosticarDescobribilidade(entrada: EntradaDiagnostico): Diagnostico {
+export function diagnoseDiscoverability(entrada: DiscoverabilityInput): DiscoverabilityReport {
   const causes: DiscoverabilityCause[] = [];
   const hints: string[] = [];
 
@@ -87,27 +105,40 @@ export function diagnosticarDescobribilidade(entrada: EntradaDiagnostico): Diagn
   if (descricao.length < PISO_DESCRICAO) {
     causes.push(DISCOVERABILITY_CAUSES.DESCRIPTION_TOO_GENERIC);
     hints.push(
-      'A descrição diz o que a skill é, mas não QUANDO usá-la. Escreva a situação em que um agente deveria escolhê-la — é isso que a busca por intenção compara.',
+      'The description says what the skill is, but not WHEN to use it. Write the situation in which an agent should pick it — that is what intent search compares against.',
     );
   }
 
-  if (!entrada.hasEmbedding) {
+  // Falta de vetor só é ACHADO quando há revisão published para tê-lo. Num rascunho, acusá-la
+  // seria reportar como defeito uma consequência de ainda não ter publicado — e, pior, essa
+  // causa dispararia SEMPRE, encobrindo as duas que o autor pode corrigir agora.
+  if (entrada.revision.published && !entrada.revision.hasVector) {
     causes.push(DISCOVERABILITY_CAUSES.NO_EMBEDDING);
     hints.push(
-      'A revisão vigente não tem vetor: a skill só aparece para quem já sabe o nome dela. Republique para gerar o vetor, ou verifique se a ingestão falhou.',
+      'The current revision has no vector: the skill only shows up for whoever already knows its name. Republish to generate the vector, or check whether ingestion failed.',
     );
   }
 
   // A vizinha mais próxima é a que de fato rouba a consulta — reportar todas acima do piso
   // encheria o diagnóstico sem acrescentar decisão.
-  const rival = [...entrada.vizinhas]
-    .filter((v) => v.similaridade >= PISO_COLISAO)
-    .sort((a, b) => b.similaridade - a.similaridade)[0];
+  const rival = [...entrada.neighbours]
+    .filter((v) => v.similarity >= PISO_COLISAO)
+    .sort((a, b) => b.similarity - a.similarity)[0];
 
   if (rival !== undefined) {
     causes.push(DISCOVERABILITY_CAUSES.COLLIDES_WITH_SIBLING);
     hints.push(
-      `Ocupa quase o mesmo espaço semântico de \`${rival.skillId}\` (${rival.similaridade.toFixed(2)}): as duas disputam as mesmas consultas, e a busca vai preferir uma delas de forma pouco previsível. Diferencie as descrições, ou descontinue a que saiu de uso.`,
+      `Occupies almost the same semantic space as \`${rival.skillId}\` (${rival.similarity.toFixed(2)}): both compete for the same queries, and search will favour one of them unpredictably. Differentiate the descriptions, or deprecate the one that fell out of use.`,
+    );
+  }
+
+  // Um rascunho sem causa alguma NÃO é achável hoje — ele não existe no acervo. Devolver o
+  // veredito limpo e calar sobre isso deixaria o autor com a impressão de que já está resolvido.
+  // A ressalva vai no hint, não numa causa: causa é problema a corrigir, e não haver publicado
+  // ainda é o estado normal de quem está escrevendo.
+  if (!entrada.revision.published && causes.length === 0) {
+    hints.push(
+      'Nothing to fix in the description. The skill is not in the registry yet — once published, ingestion generates the vector and it becomes findable by intent.',
     );
   }
 

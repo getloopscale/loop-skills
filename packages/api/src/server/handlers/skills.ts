@@ -246,7 +246,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
         | { zippedFilesystem?: unknown; skillMd?: unknown }
         | null;
       if (body === null) {
-        throw new BoundaryError(400, 'invalid_body', { message: 'corpo não é JSON' });
+        throw new BoundaryError(400, 'invalid_body', { message: 'body is not JSON' });
       }
       const payload =
         typeof body.skillMd === 'string' && body.skillMd.length > 0
@@ -275,10 +275,24 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
       }
       skillId = parseSkillId(typeof body.skill_id === 'string' ? body.skill_id : '');
       if (await deps.skillsStoreFor(workspaceOf(c)).isReserved(skillId)) {
-        return c.json({ error: 'reserved' }, 409);
+        return c.json(
+          {
+            error: 'reserved',
+            skill_id: skillId,
+            details: `the name "${skillId}" belonged to a deleted skill and cannot be reused yet`,
+          },
+          409,
+        );
       }
       if ((await deps.skillsStoreFor(workspaceOf(c)).getView(skillId)) !== undefined) {
-        return c.json({ error: 'already_exists' }, 409);
+        return c.json(
+          {
+            error: 'already_exists',
+            skill_id: skillId,
+            details: `a skill named "${skillId}" is already published in this workspace`,
+          },
+          409,
+        );
       }
       // `skillMd` avulso vale nas rotas de ESCRITA também — o AC3 do M30 pede `POST`, e
       // implementá-lo só no `:validate` daria um dry-run que aceita o que o publish recusa,
@@ -447,7 +461,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
       return c.json(
         {
           error: 'execution_is_local',
-          details: `skill "${found.skill_id}" traz script e roda na máquina do cliente; use \`loopskills install\` em vez de carregar`,
+          details: `skill "${found.skill_id}" ships a script and runs on the client machine; use \`loopskills install\` instead of loading it`,
         },
         422,
       );

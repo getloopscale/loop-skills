@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createId } from '@paralleldrive/cuid2';
 import { roleSatisfies, type Scope } from 'loopskills';
 import { apiKeys } from 'loopskills/db';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { type Hono } from 'hono';
 
 import { API_KEY_PREFIX } from '../auth/oidc-verifier.js';
@@ -32,7 +32,7 @@ export function registerAdminKeysRoutes(app: Hono<AppEnv>, deps: AdminKeysRoutes
     const body = (await c.req.json().catch(() => null)) as { user_id?: unknown; scopes?: unknown } | null;
     const targetUserId = typeof body?.user_id === 'string' ? body.user_id : '';
     const rawScopes = Array.isArray(body?.scopes) ? body.scopes : [];
-    if (targetUserId === '') return c.json({ error: 'invalid_request', details: 'user_id obrigatório' }, 400);
+    if (targetUserId === '') return c.json({ error: 'invalid_request', details: 'user_id is required' }, 400);
 
     const scopes = rawScopes.filter((s): s is Scope => VALID_SCOPES.includes(s as Scope));
     if (scopes.length !== rawScopes.length) {
@@ -55,7 +55,7 @@ export function registerAdminKeysRoutes(app: Hono<AppEnv>, deps: AdminKeysRoutes
     // digitação no `user_id` atrás de uma mensagem de permissão, e o operador procuraria um
     // problema de acesso que não existe.
     if (targetRole === null) {
-      return c.json({ error: 'unprocessable', details: 'usuário não é membro do workspace' }, 422);
+      return c.json({ error: 'unprocessable', details: 'user is not a member of this workspace' }, 422);
     }
 
     const actorRole = await store.roleOf(actor.userId);
@@ -80,6 +80,41 @@ export function registerAdminKeysRoutes(app: Hono<AppEnv>, deps: AdminKeysRoutes
     });
 
     return c.json({ key_id: keyId, user_id: targetUserId, scopes, token }, 201);
+  });
+
+  app.get('/v1/admin/keys', adminOnly, async (c) => {
+    // The key id appears once, in the creation response, and revoking needs it. Without this
+    // listing a key whose id was not kept cannot be revoked through the API, leaked or not.
+    //
+    // The selection names its columns so `token_hash` can never reach the response by a later
+    // `select()` of the whole row. `api_keys` sits outside row-level security (credential lookup
+    // is what resolves the tenant), so the workspace filter below is the only tenant boundary.
+    const rows = await deps.db
+      .select({
+        keyId: apiKeys.keyId,
+        userId: apiKeys.userId,
+        scopes: apiKeys.scopes,
+        createTime: apiKeys.createTime,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+      })
+      .from(apiKeys)
+      .where(eq(apiKeys.workspaceId, getPrincipal(c).workspaceId))
+      .orderBy(desc(apiKeys.createTime), apiKeys.keyId);
+
+    return c.json(
+      {
+        keys: rows.map((k) => ({
+          key_id: k.keyId,
+          user_id: k.userId,
+          scopes: k.scopes as Scope[],
+          create_time: k.createTime.toISOString(),
+          expires_at: k.expiresAt === null ? null : k.expiresAt.toISOString(),
+          revoked_at: k.revokedAt === null ? null : k.revokedAt.toISOString(),
+        })),
+      },
+      200,
+    );
   });
 
   app.delete('/v1/admin/keys/:keyId', adminOnly, async (c) => {

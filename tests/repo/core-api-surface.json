@@ -1,0 +1,146 @@
+[
+  {
+    "name": "ALL_SCOPES",
+    "kind": "value"
+  },
+  {
+    "name": "assertPublishable",
+    "kind": "value"
+  },
+  {
+    "name": "AuthVerifier",
+    "kind": "type"
+  },
+  {
+    "name": "buildLifecycleFilter",
+    "kind": "value"
+  },
+  {
+    "name": "compareVersions",
+    "kind": "value"
+  },
+  {
+    "name": "DEFAULT_PRINCIPAL",
+    "kind": "value"
+  },
+  {
+    "name": "DEFAULT_WORKSPACE_ID",
+    "kind": "value"
+  },
+  {
+    "name": "describeScope",
+    "kind": "value"
+  },
+  {
+    "name": "diagnoseDiscoverability",
+    "kind": "value"
+  },
+  {
+    "name": "DISCOVERABILITY_CAUSES",
+    "kind": "value"
+  },
+  {
+    "name": "DiscoverabilityCause",
+    "kind": "type"
+  },
+  {
+    "name": "DiscoverabilityInput",
+    "kind": "type"
+  },
+  {
+    "name": "DiscoverabilityReport",
+    "kind": "type"
+  },
+  {
+    "name": "formatVersion",
+    "kind": "value"
+  },
+  {
+    "name": "InvalidLifecycleError",
+    "kind": "value"
+  },
+  {
+    "name": "InvalidVersionError",
+    "kind": "value"
+  },
+  {
+    "name": "isValidLifecycle",
+    "kind": "value"
+  },
+  {
+    "name": "LifecycleVisibility",
+    "kind": "type"
+  },
+  {
+    "name": "LifecycleVisibilityOptions",
+    "kind": "type"
+  },
+  {
+    "name": "NeighbourCandidate",
+    "kind": "type"
+  },
+  {
+    "name": "NonRetriableOperationError",
+    "kind": "value"
+  },
+  {
+    "name": "parseLifecycle",
+    "kind": "value"
+  },
+  {
+    "name": "parseVersion",
+    "kind": "value"
+  },
+  {
+    "name": "Principal",
+    "kind": "type"
+  },
+  {
+    "name": "resolveRange",
+    "kind": "value"
+  },
+  {
+    "name": "RevisionState",
+    "kind": "type"
+  },
+  {
+    "name": "roleSatisfies",
+    "kind": "value"
+  },
+  {
+    "name": "Scope",
+    "kind": "type"
+  },
+  {
+    "name": "scopeSatisfies",
+    "kind": "value"
+  },
+  {
+    "name": "SemVer",
+    "kind": "type"
+  },
+  {
+    "name": "SKILL_LIFECYCLES",
+    "kind": "value"
+  },
+  {
+    "name": "SkillLifecycle",
+    "kind": "type"
+  },
+  {
+    "name": "tenantScopedPool",
+    "kind": "value"
+  },
+  {
+    "name": "VersionRejectedError",
+    "kind": "value"
+  },
+  {
+    "name": "Workspace",
+    "kind": "type"
+  },
+  {
+    "name": "WorkspaceRole",
+    "kind": "type"
+  }
+]

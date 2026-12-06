@@ -1,4 +1,10 @@
-import { NonRetriableOperationError, type WebhookEventType, DEFAULT_WORKSPACE_ID } from 'loopskills';
+import {
+  NonRetriableOperationError,
+  VersionRejectedError,
+  type WebhookEventType,
+  DEFAULT_WORKSPACE_ID,
+  withWorkspaceScope,
+} from 'loopskills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from './logger.js';
@@ -65,7 +71,13 @@ export function composeTerminalHooks(...hooks: OnOperationTerminal[]): OnOperati
 }
 
 function isBusinessRule(err: unknown): boolean {
-  return err instanceof SkillAlreadyExistsError || err instanceof NonRetriableOperationError;
+  // `VersionRejectedError` is a business rule, not a transient failure: republishing `1.2.0`
+  // will be refused on the tenth attempt exactly as on the first. Without this the job would
+  // retry with backoff until exhausted, and the publisher would see "failed" much later,
+  // without the cause.
+  return err instanceof SkillAlreadyExistsError
+    || err instanceof NonRetriableOperationError
+    || err instanceof VersionRejectedError;
 }
 
 /**
@@ -73,7 +85,29 @@ function isBusinessRule(err: unknown): boolean {
  * terminal; ACTIVE on success; FAILED (no retry) on a business-rule violation or
  * on the last exhausted attempt; re-throw a transient error so pg-boss retries.
  */
-async function runOperationJob(
+/**
+ * A job runs outside any request, so nothing has bound its workspace yet. Opening the scope
+ * here, from the workspace the job carries, is what lets the tenant-scoped pool set
+ * `app.workspace_id` on the worker's connections; without it, under the RLS of migration
+ * 0016, the worker could neither read the operation nor write the skill.
+ */
+function runOperationJob(
+  deps: WorkerDeps,
+  jobName: string,
+  workspaceId: string,
+  operationId: string,
+  skillId: string,
+  traceId: string,
+  eventType: WebhookEventType,
+  retryCount: number,
+  action: () => Promise<void>,
+): Promise<void> {
+  return withWorkspaceScope(workspaceId, () =>
+    runOperationJobInScope(deps, jobName, workspaceId, operationId, skillId, traceId, eventType, retryCount, action),
+  );
+}
+
+async function runOperationJobInScope(
   deps: WorkerDeps,
   jobName: string,
   /** Inquilino dono do job — vem de `job.data.workspaceId` (M11). */

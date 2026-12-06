@@ -83,6 +83,11 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
            /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
            /opt/yarn-v* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
+# The base tag lags behind Debian's security updates: on 2026-12-02 the Trivy gate refused the
+# image for pam, zstd and zlib CVEs that Debian 12 had already fixed (#163). Upgrading here, while
+# the stage is still root, takes the fixes without waiting for a new tag.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
 # Usuário não-root: o `node` já existe na imagem oficial (uid 1000). Rodar como root é
 # escalonamento gratuito para qualquer RCE na dependência mais obscura da árvore.
 USER node
@@ -96,6 +101,15 @@ COPY --from=build --chown=node:node /app/packages/mcp/dist ./packages/mcp/dist
 COPY --from=build --chown=node:node /app/package.json ./package.json
 
 EXPOSE 8080
+# Provenance for GET /v1/version (packages/api/src/server/handlers/version.ts), passed by
+# .github/workflows/publish.yml. Without it every image answers `dev` and loop-console's status
+# page cannot say which build runs. Local builds keep the sentinels.
+ARG LOOPSKILLS_VERSION=dev
+ARG LOOPSKILLS_GIT_SHA=unknown
+ARG LOOPSKILLS_BUILD_TIME=unknown
+ENV LOOPSKILLS_VERSION=${LOOPSKILLS_VERSION} \
+    LOOPSKILLS_GIT_SHA=${LOOPSKILLS_GIT_SHA} \
+    LOOPSKILLS_BUILD_TIME=${LOOPSKILLS_BUILD_TIME}
 
 # `/v1/health` é a rota registrada por `registerHealthRoutes` (api/src/server/handlers/health.ts).
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

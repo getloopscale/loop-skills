@@ -1,4 +1,4 @@
-import { type WebhookSender } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID, type WebhookSender, withWorkspaceScope } from 'loopskills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';
@@ -10,13 +10,22 @@ import { UrlSafetyError } from './url-safety.js';
 import { signWebhookBody } from './webhook-signing.js';
 
 export interface WebhookDeliveryDeps {
-  readonly endpointsStore: WebhookEndpointsStore;
+  /** The store of the delivery's workspace; the handlers open that workspace's scope first. */
+  readonly endpointsStoreFor: (workspaceId: string) => WebhookEndpointsStore;
   readonly sender: WebhookSender;
   readonly logger: Logger;
   readonly clock?: Clock;
 }
 
 export type WebhookDeliveryHandler = (data: WebhookDeliveryJobData) => Promise<void>;
+
+/**
+ * The workspace a delivery job belongs to. Jobs queued before the fan-out carried it were all
+ * recorded by a fan-out fixed to the legacy workspace, so that is where their rows are.
+ */
+function jobWorkspace(data: WebhookDeliveryJobData): string {
+  return data.workspaceId ?? DEFAULT_WORKSPACE_ID;
+}
 
 /**
  * Deliver one webhook with retry classification:
@@ -28,8 +37,9 @@ export type WebhookDeliveryHandler = (data: WebhookDeliveryJobData) => Promise<v
  */
 export function createWebhookDeliveryHandler(deps: WebhookDeliveryDeps): WebhookDeliveryHandler {
   const clock = deps.clock ?? systemClock;
-  return async (data) => {
-    const delivery = await deps.endpointsStore.getDeliveryById(data.delivery_id);
+
+  const deliver = async (data: WebhookDeliveryJobData, endpointsStore: WebhookEndpointsStore): Promise<void> => {
+    const delivery = await endpointsStore.getDeliveryById(data.delivery_id);
     if (delivery === undefined) {
       return; // delivery row gone (endpoint deleted) — nothing to do
     }
@@ -37,9 +47,9 @@ export function createWebhookDeliveryHandler(deps: WebhookDeliveryDeps): Webhook
       return; // idempotent no-op — already terminal
     }
 
-    const endpoint = await deps.endpointsStore.getInternalById(data.endpoint_id);
+    const endpoint = await endpointsStore.getInternalById(data.endpoint_id);
     if (endpoint === undefined || !endpoint.active) {
-      await deps.endpointsStore.markFailed(data.delivery_id);
+      await endpointsStore.markFailed(data.delivery_id);
       deps.logger.error({ delivery_id: data.delivery_id, trace_id: data.trace_id }, 'webhook endpoint missing/inactive — failed');
       return;
     }
@@ -64,7 +74,7 @@ export function createWebhookDeliveryHandler(deps: WebhookDeliveryDeps): Webhook
       // Target resolved to a disallowed (private/rebind) address at delivery time —
       // a security failure, never retry; mark the delivery permanently failed.
       if (err instanceof UrlSafetyError) {
-        await deps.endpointsStore.markFailed(data.delivery_id);
+        await endpointsStore.markFailed(data.delivery_id);
         deps.logger.error(
           { delivery_id: data.delivery_id, trace_id: data.trace_id, reason: err.reason },
           'webhook target unsafe at delivery time — failed (non-retriable)',
@@ -77,12 +87,12 @@ export function createWebhookDeliveryHandler(deps: WebhookDeliveryDeps): Webhook
     }
 
     if (status >= 200 && status < 300) {
-      await deps.endpointsStore.markDelivered(data.delivery_id);
+      await endpointsStore.markDelivered(data.delivery_id);
       deps.logger.info({ delivery_id: data.delivery_id, trace_id: data.trace_id, status }, 'webhook delivered');
       return;
     }
     if (status >= 300 && status < 500) {
-      await deps.endpointsStore.markFailed(data.delivery_id);
+      await endpointsStore.markFailed(data.delivery_id);
       deps.logger.error({ delivery_id: data.delivery_id, trace_id: data.trace_id, status }, 'webhook non-retriable failure');
       return;
     }
@@ -90,13 +100,24 @@ export function createWebhookDeliveryHandler(deps: WebhookDeliveryDeps): Webhook
     deps.logger.info({ delivery_id: data.delivery_id, trace_id: data.trace_id, status }, 'webhook 5xx (will retry)');
     throw new Error(`webhook endpoint returned ${status}`);
   };
+
+  return (data) => {
+    const workspaceId = jobWorkspace(data);
+    return withWorkspaceScope(workspaceId, () => deliver(data, deps.endpointsStoreFor(workspaceId)));
+  };
 }
 
 /** Dead-letter handler — retries exhausted, record the delivery as failed. */
-export function createWebhookDlqHandler(deps: Pick<WebhookDeliveryDeps, 'endpointsStore' | 'logger'>): WebhookDeliveryHandler {
-  return async (data) => {
-    await deps.endpointsStore.markFailed(data.delivery_id);
-    deps.logger.error({ delivery_id: data.delivery_id, trace_id: data.trace_id }, 'webhook delivery dead-lettered (retries exhausted)');
+export function createWebhookDlqHandler(deps: Pick<WebhookDeliveryDeps, 'endpointsStoreFor' | 'logger'>): WebhookDeliveryHandler {
+  return (data) => {
+    const workspaceId = jobWorkspace(data);
+    return withWorkspaceScope(workspaceId, async () => {
+      await deps.endpointsStoreFor(workspaceId).markFailed(data.delivery_id);
+      deps.logger.error(
+        { delivery_id: data.delivery_id, workspace_id: workspaceId, trace_id: data.trace_id },
+        'webhook delivery dead-lettered (retries exhausted)',
+      );
+    });
   };
 }
 

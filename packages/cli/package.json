@@ -25,8 +25,8 @@
     "typescript": "^5.4.0",
     "vitest": "^4.0.0"
   },
-  "description": "CLI do loopskills — publicar, instalar e atualizar skills de agentes.",
-  "license": "Apache-2.0",
+  "description": "CLI for loopskills \u2014 publish, install and update agent skills.",
+  "license": "UNLICENSED",
   "files": [
     "dist"
   ],

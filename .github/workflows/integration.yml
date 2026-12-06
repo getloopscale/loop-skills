@@ -12,6 +12,26 @@ on:
   # silêncio — o portão que autoriza a imagem NÃO CONSEGUIA reprovar regressão de integração,
   # por construção. O reconciliador leva essa imagem ao app-dev a cada ~5 min.
   workflow_call:
+    # A reusable workflow sees only the secrets its caller passes. Without this declaration
+    # publish.yml could not hand over the key, and the real-embedder gate failed every develop
+    # publish while the PR run of this same file passed (#197).
+    secrets:
+      OPENAI_API_KEY:
+        required: true
+  # PR TRIGGER — restored 2026-08-15, and the exception belongs to this repo.
+  #
+  # The 2026-08-08 removal was applied across the whole umbrella. Everywhere else
+  # it is harmless: no other repo has branch protection at all (the plan does not
+  # offer it on a private repository — measured: 403 on loopguardrails, loopmem,
+  # looprag, looptrace, loopprompt). This one is PUBLIC and enforces three
+  # REQUIRED checks, so the same removal produced a state nobody asked for: a
+  # required check that can no longer report on a PR leaves every PR BLOCKED
+  # forever. Measured on #154.
+  #
+  # The owner decision behind the removal was about `push` on `workspace` ("the
+  # pipeline must not be triggered by a commit on workspace") — that one stands
+  # and the push trigger stays out. Only the PR trigger comes back, because it is
+  # the event this repository's protection assumes.
   pull_request:
     branches: [develop, main]
   # SEM `paths-ignore` no PR, e isto é deliberado.
@@ -68,7 +88,7 @@ concurrency:
 jobs:
   integration:
     name: integração contra pgvector real
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
       # Mesma imagem do `docker-compose.yaml` — testar contra outra versão do pgvector seria
@@ -79,25 +99,24 @@ jobs:
           POSTGRES_USER: loopskills
           POSTGRES_PASSWORD: loopskills
           POSTGRES_DB: loopskills
+          # The server itself listens on 5438. The company forge's runner shares the host's
+          # network and ignores `ports:`, and 5432 is taken on that host; a sibling uses each
+          # of 5434 and 5436. On GitHub the mapping below publishes the same port.
+          PGPORT: "5438"
         ports:
-          - 5432:5432
+          - 5438:5438
         options: >-
-          --health-cmd "pg_isready -U loopskills"
+          --health-cmd "pg_isready -U loopskills -p 5438"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      LOOPSKILLS_PG_URI: postgres://loopskills:loopskills@127.0.0.1:5432/loopskills
-      # O gate de latência REAL (LT-042) exige `OPENAI_API_KEY` e falha alto sem ela — de
-      # propósito, porque foi passando calado que ele ficou verde durante os 9,3 s do LT-026.
-      # Aqui ele é dispensado EXPLICITAMENTE: rodá-lo em todo PR gastaria crédito do provedor a
-      # cada execução, e essa é uma decisão de custo do dono, não do teste.
-      #
-      # O que se perde é real e fica dito: nenhum PR mede a latência do caminho que a produção
-      # percorre. Enquanto esta linha existir, esse eixo é coberto só por execução manual com
-      # a chave exportada. Para cobrir no CI, adicione `OPENAI_API_KEY` aos secrets e APAGUE
-      # esta linha — não basta adicionar o segredo, porque o opt-out vence.
-      LOOPSKILLS_SKIP_REAL_EMBED: '1'
+      LOOPSKILLS_PG_URI: postgres://loopskills:loopskills@127.0.0.1:5438/loopskills
+      # The real-embedder latency gate (retrieve-latency-real.integration.test.ts) needs
+      # OPENAI_API_KEY and fails loudly without it, on purpose: it once stayed green while
+      # measuring nothing. The key is a dedicated CI service account with a hard monthly
+      # spend limit, so every run measures the path production takes.
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
@@ -122,5 +141,5 @@ jobs:
       - name: Aplicar migrations versionadas
         run: pnpm run db:migrate
 
-      - name: Testes de integração
+      - name: Integration tests
         run: pnpm run test:integration

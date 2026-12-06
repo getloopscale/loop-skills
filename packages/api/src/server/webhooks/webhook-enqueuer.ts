@@ -14,7 +14,8 @@ import { type Clock, systemClock } from '../time/clock.js';
 import { type OnOperationTerminal } from '../worker.js';
 
 export interface WebhookEnqueuerDeps {
-  readonly endpointsStore: WebhookEndpointsStore;
+  /** The store of the workspace whose operation ended; subscribers of other workspaces never see it. */
+  readonly endpointsStoreFor: (workspaceId: string) => WebhookEndpointsStore;
   readonly queue: PgBoss;
   readonly logger: Logger;
   readonly clock?: Clock;
@@ -36,8 +37,9 @@ export interface WebhookEnqueuerDeps {
 export function createWebhookEnqueuer(deps: WebhookEnqueuerDeps): OnOperationTerminal {
   const clock = deps.clock ?? systemClock;
   const idgen = deps.idgen ?? createId;
-  return async ({ operationId, skillId, traceId, eventType, state }) => {
-    const endpoints = await deps.endpointsStore.listActiveForEvent(eventType);
+  return async ({ operationId, skillId, workspaceId, traceId, eventType, state }) => {
+    const endpointsStore = deps.endpointsStoreFor(workspaceId);
+    const endpoints = await endpointsStore.listActiveForEvent(eventType);
     if (endpoints.length === 0) {
       return;
     }
@@ -48,17 +50,17 @@ export function createWebhookEnqueuer(deps: WebhookEnqueuerDeps): OnOperationTer
     };
     for (const ep of endpoints) {
       const deliveryId = `whd_${idgen()}`;
-      await deps.endpointsStore.recordDelivery({ id: deliveryId, endpointId: ep.id, eventType, payload, traceId });
-      const jobData: WebhookDeliveryJobData = { delivery_id: deliveryId, endpoint_id: ep.id, trace_id: traceId, payload };
+      await endpointsStore.recordDelivery({ id: deliveryId, endpointId: ep.id, eventType, payload, traceId });
+      const jobData: WebhookDeliveryJobData = { workspaceId, delivery_id: deliveryId, endpoint_id: ep.id, trace_id: traceId, payload };
       await deps.queue.send(JOB_NAMES.WEBHOOK_DELIVERY, jobData, {
         ...WEBHOOK_DELIVERY_SEND_OPTIONS,
         singletonKey: deliveryId,
         singletonSeconds: WEBHOOK_DELIVERY_SINGLETON_SECONDS,
       });
-      await deps.endpointsStore.stampEnqueued(deliveryId);
+      await endpointsStore.stampEnqueued(deliveryId);
     }
     deps.logger.info(
-      { operation_id: operationId, trace_id: traceId, event_type: eventType, fanout: endpoints.length },
+      { operation_id: operationId, workspace_id: workspaceId, trace_id: traceId, event_type: eventType, fanout: endpoints.length },
       'webhook fan-out enqueued',
     );
   };

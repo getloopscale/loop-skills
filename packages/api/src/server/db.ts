@@ -22,7 +22,7 @@ export function idlePoolErrorCount(): number {
  * fariam cada metade parecer pequena e a soma sumir — e foi justamente um segundo pool
  * invisível que manteve o defeito vivo depois do primeiro conserto.
  */
-export function registrarErroDePoolOcioso(): void {
+export function recordIdlePoolError(): void {
   errosDeClienteOcioso += 1;
 }
 
@@ -51,7 +51,23 @@ export function registrarErroDePoolOcioso(): void {
  * ela não aconteça — é a diferença entre tornar o erro impossível e tentar detectá-lo.
  */
 export function createPool(uri: string, logger: Logger): Pool {
-  const pool = new Pool({ connectionString: uri });
+  // Pool bounds are DECLARED, never inherited. node-postgres keeps a client alive
+  // indefinitely by default: after a managed-Postgres failover, or a proxy recycling
+  // connections underneath, the pool goes on handing out clients pointing at a server
+  // that is no longer there — and the symptom is a trickle of failing queries rather
+  // than anything anyone notices. `maxLifetimeSeconds` retires each client on a
+  // schedule instead of waiting for it to break.
+  //
+  // Absent configuration is worse than a wrong value: a wrong one shows up in a diff
+  // and can be argued with; an absent one is invisible and follows whatever the
+  // library decides to change next.
+  const pool = new Pool({
+    connectionString: uri,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+    maxLifetimeSeconds: 3_600,
+  });
   pool.on('error', (err: Error) => {
     errosDeClienteOcioso += 1;
     logger.error(
@@ -62,7 +78,7 @@ export function createPool(uri: string, logger: Logger): Pool {
         total_no_pool: pool.totalCount,
         ociosos: pool.idleCount,
       },
-      'cliente ocioso do pool emitiu erro — pool segue vivo e reabre a conexão na próxima query',
+      'idle pool client emitted an error — the pool stays alive and reopens the connection on the next query',
     );
   });
   return pool;

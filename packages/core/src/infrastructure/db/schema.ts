@@ -176,6 +176,15 @@ export const skillRevisions = pgTable(
     // Índice LIDERADO pelo inquilino: listar revisões é sempre "as revisões desta skill
     // DESTE workspace".
     index('skill_revisions_ws_skill_create_idx').on(t.workspaceId, t.skillId, desc(t.createTime)),
+    // One semantic version, one revision. PARTIAL on purpose: a revision without a version is
+    // legitimate (everything before M19 has `version NULL`), and a plain unique index would
+    // collapse all of those into one row per skill. The `assertPublishable` guard and this index
+    // cover DIFFERENT failures — the guard returns a typed rejection, the index is what survives
+    // two concurrent publishes, because read-then-write outside a database constraint is TOCTOU.
+    // Migration 0015.
+    uniqueIndex('skill_revisions_ws_skill_version_uq')
+      .on(t.workspaceId, t.skillId, t.version)
+      .where(sql`${t.version} IS NOT NULL`),
   ],
 );
 
@@ -297,6 +306,15 @@ export const webhookDeliveries = pgTable(
 export type SkillRow = typeof skills.$inferSelect;
 export type SkillRevisionRow = typeof skillRevisions.$inferSelect;
 export type OperationRow = typeof operations.$inferSelect;
+/**
+ * Workspaces that have webhook endpoints, outside row-level security (migration 0018). The
+ * reconciler takes its list of workspaces from here and sweeps each one inside its own scope.
+ */
+export const webhookWorkspaces = pgTable('webhook_workspaces', {
+  workspaceId: text('workspace_id').primaryKey(),
+  createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;

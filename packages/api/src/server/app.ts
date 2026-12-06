@@ -1,3 +1,4 @@
+import { workspaceScope } from './middleware/workspace-scope.js';
 import { type AuthVerifier, type QueryExecutor } from 'loopskills';
 import {
   DEFAULT_PRINCIPAL,
@@ -5,6 +6,7 @@ import {
   type PayloadValidator,
   type Principal,
   type SecretScanner,
+  tenantScopedPool,
 } from 'loopskills';
 import { createSecretlintScanner } from 'loopskills/validators';
 import { createYauzlPayloadValidator } from 'loopskills/validators';
@@ -115,7 +117,14 @@ export interface CreateAppOptions {
 
 /** Build the Hono app with injected dependencies (DIP, ADR-3). */
 export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
+  // Two handles on the same pool. `db` is for the routes that run before any workspace is
+  // known (distribution resolves it from a token, platform keys are control plane). Every
+  // route registered after `workspaceScope()` must use `scopedDb`: migration 0016 forces
+  // row-level security, and only the scoped pool sets `app.workspace_id` on the connection.
+  // Without it a non-superuser role has every write refused and every read come back empty.
   const db = createDb(opts.pool);
+  const scopedPool = tenantScopedPool(opts.pool);
+  const scopedDb = createDb(scopedPool);
   const logger = opts.logger ?? createJsonLogger();
 
   const app = new Hono<AppEnv>();
@@ -140,7 +149,13 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // o reconciliador do dev host leem exatamente `/v1/version` sem credencial alguma —
   // fechá-los quebraria a observabilidade da frota inteira, e foi o que um teste de wiring
   // pegou antes de virar incidente.
-  registerHealthRoutes(app);
+  // B-119 — readiness probes what the service actually needs in order to serve: Postgres, where
+  // the whole catalogue lives, and the queue, which carries distribution. A probe touching
+  // neither would answer `ready` for a process that cannot handle a single request.
+  registerHealthRoutes(app, async () => ({
+    database: await reachable(() => opts.pool.query('SELECT 1')),
+    queue: await reachable(() => opts.queue.getQueues()),
+  }));
   registerVersionRoutes(app);
 
   // DISTRIBUIÇÃO — registrada aqui, ANTES do middleware de autenticação interna, porque quem
@@ -150,11 +165,12 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   if (opts.distribution !== undefined) {
     registerDistributionRoutes(app, {
       db,
+      scopedDb,
       defaultQuota: opts.distribution.defaultQuota,
       windowMs: opts.distribution.windowMs,
-      recordInstall: (e) => createAdoptionStore(db, e.workspaceId).record(e),
+      recordInstall: (e) => createAdoptionStore(scopedDb, e.workspaceId).record(e),
       resolveChannel: async (ws, skillId, channel) => {
-        const canais = createChannelsStore(db, ws);
+        const canais = createChannelsStore(scopedDb, ws);
         const alvo = await canais.get(skillId, channel);
         if (alvo === null) return null;
         const versoes = await canais.versionsOf(skillId);
@@ -183,7 +199,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   }
 
   if (opts.authVerifier !== undefined) {
-    app.use('*', createAuthMiddleware({ verifier: opts.authVerifier, authRequired: true }));
+    app.use('*', createAuthMiddleware({ verifier: opts.authVerifier, authRequired: true, logger }));
   }
 
   const resolvePrincipal = opts.principalResolver ?? ((): Principal => DEFAULT_PRINCIPAL);
@@ -209,6 +225,10 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // O orçamento é POR PRINCIPAL e não por IP: num registry multi-tenant o IP é o gateway do
   // cliente, então limitar por IP puniria todos os usuários dele pelo excesso de um só — e
   // não conteria nada quando o abuso vem de IPs distintos com a mesma credencial.
+  // With the Principal resolved, bind the workspace before any route can reach
+  // the database, so PostgreSQL enforces the boundary itself (migration 0016).
+  app.use('*', workspaceScope());
+
   if (opts.rateLimit !== undefined) {
     app.use('*', createRateLimiter({ config: opts.rateLimit }));
   }
@@ -221,19 +241,20 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // publisher autenticado; registrada junto da distribuição (como estava), o Principal ainda
   // não foi resolvido e a rota respondia 404 para sempre.
   if (opts.distribution !== undefined) {
-    registerAdoptionRoutes(app, { adoptionFor: (ws: string) => createAdoptionStore(db, ws) });
+    registerAdoptionRoutes(app, { adoptionFor: (ws: string) => createAdoptionStore(scopedDb, ws) });
   }
 
   registerPublishingRoutes(app, {
-    channelsStoreFor: (ws) => createChannelsStore(db, ws),
-    bundlesStoreFor: (ws) => createBundlesStore(db, ws),
-    skillsStoreFor: (ws) => createSkillsStore(db, ws),
+    channelsStoreFor: (ws) => createChannelsStore(scopedDb, ws),
+    bundlesStoreFor: (ws) => createBundlesStore(scopedDb, ws),
+    skillsStoreFor: (ws) => createSkillsStore(scopedDb, ws),
+    revisionsStoreFor: (ws) => createRevisionsStore(scopedDb, ws),
   });
 
   registerSkillsRoutes(app, {
-    skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
-    revisionsStoreFor: (ws: string) => createRevisionsStore(db, ws),
-    operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
+    skillsStoreFor: (ws: string) => createSkillsStore(scopedDb, ws),
+    revisionsStoreFor: (ws: string) => createRevisionsStore(scopedDb, ws),
+    operationsStoreFor: (ws: string) => createOperationsStore(scopedDb, ws),
     queue: opts.queue,
     payloadValidator: opts.payloadValidator ?? createYauzlPayloadValidator(),
     secretScanner: opts.secretScanner ?? createSecretlintScanner(),
@@ -241,15 +262,15 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     reservationHours: opts.reservationHours ?? envReservationHours(),
     maxBodyBytes: opts.maxBodyBytes ?? envMaxBodyBytes(),
   });
-  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(db, ws) });
-  registerMembersRoutes(app, { membersStoreFor: (ws: string) => createMembersStore(db, ws) });
-  registerAdminKeysRoutes(app, { db, membersStoreFor: (ws: string) => createMembersStore(db, ws) });
-  registerVisibilityRoutes(app, { db, membersStoreFor: (ws: string) => createMembersStore(db, ws) });
+  registerOperationsRoutes(app, { operationsStoreFor: (ws: string) => createOperationsStore(scopedDb, ws) });
+  registerMembersRoutes(app, { membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
+  registerAdminKeysRoutes(app, { db: scopedDb, membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
+  registerVisibilityRoutes(app, { db: scopedDb, membersStoreFor: (ws: string) => createMembersStore(scopedDb, ws) });
   // M32 — o ciclo de vida é escrita de curadoria, ao lado da visibilidade e pelo mesmo motivo:
   // muda o que TODOS os agentes do workspace conseguem descobrir.
-  registerLifecycleRoutes(app, { db, logger });
+  registerLifecycleRoutes(app, { db: scopedDb, logger });
   registerWebhookEndpointRoutes(app, {
-    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(db, ws),
+    endpointsStoreFor: (ws: string) => createWebhookEndpointsStore(scopedDb, ws),
     logger,
     ...(opts.dnsResolver !== undefined ? { dnsResolver: opts.dnsResolver } : {}),
   });
@@ -259,7 +280,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   // tenant); o que se cria por requisição é o closure que fixa o workspace. Montar o
   // dispatcher uma única vez no boot foi exatamente o que deixou a rota de descoberta
   // servindo o catálogo inteiro a qualquer tenant.
-  const retrieveExecutor = opts.retrieveExecutor ?? createPgExecutor(opts.pool);
+  const retrieveExecutor = opts.retrieveExecutor ?? createPgExecutor(scopedPool);
   const retrieveEmbedder = opts.embedder ?? selectEmbedder();
   // M34 — o diagnóstico de descobribilidade REUSA o retriever da busca: medir "esta skill é
   // achável?" com um mecanismo diferente do que a acha em produção mediria outra coisa.
@@ -275,10 +296,10 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
       const achadas = await retriever.retrieve({ query: texto, topK, strategy: 'hybrid' });
       return achadas.map((s) => ({
         skillId: s.skill_id,
-        // O `score` do RRF não é similaridade de cosseno — é fusão de rankings. Usá-lo como
+        // O `score` do RRF não é similarity de cosseno — é fusão de rankings. Usá-lo como
         // proxy é a aproximação honesta que temos hoje, e o piso de colisão foi calibrado
         // contra ELE, não contra cosseno. Trocar a fonte exige recalibrar o piso.
-        similaridade: typeof s.score === 'number' ? s.score : 0,
+        similarity: typeof s.score === 'number' ? s.score : 0,
       }));
     },
     // `provider/model`, não um rótulo nosso: é o que fica gravado em `embeddings`, e é por
@@ -346,4 +367,21 @@ function envReservationHours(): number {
 function envMaxBodyBytes(): number {
   const raw = Number(process.env['LOOPSKILLS_MAX_BODY_BYTES'] ?? '');
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_BODY_BYTES;
+}
+
+/**
+ * Whether a dependency answered, as a readiness check.
+ *
+ * Swallowing the error here is deliberate and is NOT the swallowed-exception anti-pattern: the
+ * question this asks is boolean, the answer is reported in the response body, and the caller of a
+ * readiness endpoint wants `unavailable` rather than a 500. What would be wrong is swallowing it
+ * silently — the status body names which dependency failed, which is the whole point of `checks`.
+ */
+async function reachable(probe: () => Promise<unknown>): Promise<'ok' | 'unavailable'> {
+  try {
+    await probe();
+    return 'ok';
+  } catch {
+    return 'unavailable';
+  }
 }

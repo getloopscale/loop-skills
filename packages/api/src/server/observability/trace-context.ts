@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 
-/** Minimal trace-context seam (ADR-1). W3C `traceparent`-compatible trace-id
- * (16 bytes / 32 hex). NOT the OpenTelemetry SDK — M8 adopts this seam and adds
- * exporters on top, so we never double-instrument. */
+/** Minimal trace-context seam. W3C `traceparent`-compatible trace-id (16 bytes / 32 hex),
+ * written on every structured log line. This is not the OpenTelemetry SDK and no exporter
+ * exists: docs/adr/0001-trace-id-in-logs-without-an-otel-exporter.md records why, and says
+ * a future exporter must reuse this id so a request keeps one trace id. */
 
 const TRACE_ID_RE = /^[0-9a-f]{32}$/;
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/;

@@ -155,4 +155,55 @@ describeIntegration('M13 — cunhagem de chaves e anti-escalation', () => {
     // Id inexistente (ou de outro workspace) é 404 — confirmar existência permitiria enumerar.
     expect((await appAs('u_owner').request('/v1/admin/keys/key_inexistente', { method: 'DELETE' })).status).toBe(404);
   });
+
+  // Listing exists so a key whose id was not kept can still be found and revoked. It returns
+  // metadata only: the raw token is shown once at creation, and the hash never leaves the table.
+  const listKeys = async (actor: string) => {
+    const res = await appAs(actor).request('/v1/admin/keys');
+    return { status: res.status, text: await res.text() };
+  };
+
+  it('lists the workspace keys with their metadata and never the token or its hash', async () => {
+    const minted = await mint('u_owner', { user_id: 'u_member', scopes: ['skills:read'] });
+    const { key_id, token } = (await minted.json()) as { key_id: string; token: string };
+
+    const { status, text } = await listKeys('u_admin');
+    expect(status).toBe(200);
+    const body = JSON.parse(text) as { keys: Record<string, unknown>[] };
+    expect(body.keys).toHaveLength(1);
+    expect(Object.keys(body.keys[0] ?? {}).sort()).toEqual(
+      ['create_time', 'expires_at', 'key_id', 'revoked_at', 'scopes', 'user_id'],
+    );
+    expect(body.keys[0]).toMatchObject({
+      key_id,
+      user_id: 'u_member',
+      scopes: ['skills:read'],
+      revoked_at: null,
+      expires_at: null,
+    });
+    expect(text).not.toContain(token);
+    expect(text).not.toContain(createHash('sha256').update(token).digest('hex'));
+  });
+
+  it('shows a revoked key as revoked, so the live ones can be told apart', async () => {
+    const minted = await mint('u_owner', { user_id: 'u_member', scopes: ['skills:read'] });
+    const { key_id } = (await minted.json()) as { key_id: string };
+    await appAs('u_owner').request(`/v1/admin/keys/${key_id}`, { method: 'DELETE' });
+
+    const body = JSON.parse((await listKeys('u_owner')).text) as { keys: { revoked_at: string | null }[] };
+    expect(body.keys[0]?.revoked_at).toEqual(expect.any(String));
+  });
+
+  it('does not list keys of another workspace', async () => {
+    await getPool().query(
+      `INSERT INTO api_keys (key_id, workspace_id, user_id, token_hash, scopes)
+       VALUES ('key_other_ws', 'ws_other', 'u_owner', 'hash_other_ws', '["skills:read"]')`,
+    );
+    const body = JSON.parse((await listKeys('u_owner')).text) as { keys: { key_id: string }[] };
+    expect(body.keys.map((k) => k.key_id)).not.toContain('key_other_ws');
+  });
+
+  it('a member cannot list keys: 403 from the role gate', async () => {
+    expect((await listKeys('u_member')).status).toBe(403);
+  });
 });

@@ -4,12 +4,14 @@ import { requireScope } from '../auth/middleware.js';
 import { type AppEnv, workspaceOf } from '../principal-context.js';
 import { type BundlesStore } from '../store/bundles-store.js';
 import { type ChannelsStore } from '../store/channels-store.js';
+import { type RevisionsStore } from '../store/revisions-store.js';
 import { type SkillsStore } from '../store/skills-store.js';
 
 export interface PublishingRoutesDeps {
   readonly channelsStoreFor: (workspaceId: string) => ChannelsStore;
   readonly bundlesStoreFor: (workspaceId: string) => BundlesStore;
   readonly skillsStoreFor: (workspaceId: string) => SkillsStore;
+  readonly revisionsStoreFor: (workspaceId: string) => RevisionsStore;
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -76,7 +78,16 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
     const body = (await c.req.json().catch(() => null)) as { revision_id?: unknown } | null;
     const revisionId = typeof body?.revision_id === 'string' ? body.revision_id : '';
     if (revisionId === '') {
-      return c.json({ error: 'invalid_request', details: 'revision_id obrigatório' }, 400);
+      return c.json({ error: 'invalid_request', details: 'revision_id is required' }, 400);
+    }
+    // A channel pointing at a revision that is not this skill's serves nothing to everyone who
+    // follows it, and the store would record it without complaint.
+    const revision = await deps.revisionsStoreFor(ws).getById(revisionId);
+    if (revision === undefined || revision.skill_id !== skillId) {
+      return c.json(
+        { error: 'unknown_revision', revision_id: revisionId, details: `skill "${skillId}" has no revision "${revisionId}"` },
+        422,
+      );
     }
 
     const principal = c.get('principal');
@@ -96,7 +107,7 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
   app.post('/v1/bundles', publica, async (c) => {
     const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (name === '') return c.json({ error: 'invalid_request', details: 'name obrigatório' }, 400);
+    if (name === '') return c.json({ error: 'invalid_request', details: 'name is required' }, 400);
     const bundleId = await deps.bundlesStoreFor(workspaceOf(c)).create(name);
     return c.json({ bundle_id: bundleId, name }, 201);
   });
@@ -113,7 +124,8 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
         bundles: bundles.map((b) => ({
           bundle_id: b.bundleId,
           name: b.name,
-          items: b.items,
+          // The same keys PUT /items takes: a client saves back the list it read.
+          items: b.items.map((i) => ({ skill_id: i.skillId, channel: i.channel })),
           create_time: b.createTime.toISOString(),
         })),
       },
@@ -136,15 +148,33 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
     }
     const body = (await c.req.json().catch(() => null)) as { items?: unknown } | null;
     const brutos = Array.isArray(body?.items) ? body.items : null;
-    if (brutos === null) return c.json({ error: 'invalid_request', details: 'items deve ser uma lista' }, 400);
+    if (brutos === null) return c.json({ error: 'invalid_request', details: 'items must be a list' }, 400);
 
     const items: { skillId: string; channel: string }[] = [];
     for (const it of brutos) {
       const o = it as { skill_id?: unknown; channel?: unknown };
       if (typeof o.skill_id !== 'string' || o.skill_id === '' || typeof o.channel !== 'string' || o.channel === '') {
-        return c.json({ error: 'invalid_request', details: 'cada item precisa de skill_id e channel' }, 400);
+        return c.json({ error: 'invalid_request', details: 'each item needs skill_id and channel' }, 400);
+      }
+      // A bundle holds each skill once, on one channel (bundle_items_pkey).
+      if (items.some((i) => i.skillId === o.skill_id)) {
+        return c.json(
+          { error: 'duplicate_skill', skill_id: o.skill_id, details: `skill "${o.skill_id}" appears more than once; a bundle follows one channel per skill` },
+          422,
+        );
       }
       items.push({ skillId: o.skill_id, channel: o.channel });
+    }
+    // An item naming a skill the workspace does not have grants nothing and hides that from
+    // whoever reads the bundle back.
+    const skills = deps.skillsStoreFor(ws);
+    for (const item of items) {
+      if ((await skills.getView(item.skillId)) === undefined) {
+        return c.json(
+          { error: 'unknown_skill', skill_id: item.skillId, details: `workspace has no skill "${item.skillId}"` },
+          422,
+        );
+      }
     }
 
     await deps.bundlesStoreFor(ws).setItems(bundleId, items);
@@ -171,7 +201,7 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
     const ttlDays = typeof body?.ttl_days === 'number' ? body.ttl_days : 0;
     if (!Number.isFinite(ttlDays) || ttlDays <= 0) {
       return c.json(
-        { error: 'invalid_request', details: 'ttl_days obrigatório e > 0 — credencial de terceiro sem prazo não é revogada por ninguém' },
+        { error: 'invalid_request', details: 'ttl_days is required and must be > 0 — a third-party credential with no deadline is one nobody ever revokes' },
         400,
       );
     }

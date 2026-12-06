@@ -15,6 +15,16 @@ export const OperationStateSchema = z.enum([
 ]);
 export type OperationState = z.infer<typeof OperationStateSchema>;
 
+/**
+ * States an operation never leaves. ACTIVE means the work succeeded; it is the success state,
+ * not "still running". The `skill.*` webhook fires on entering either one.
+ */
+export const TERMINAL_OPERATION_STATES: readonly OperationState[] = ['ACTIVE', 'FAILED'];
+
+export function isTerminalOperationState(state: OperationState): boolean {
+  return TERMINAL_OPERATION_STATES.includes(state);
+}
+
 /** Webhook event types emitted on operation completion. */
 export const WebhookEventTypeSchema = z.enum([
   'skill.created',
@@ -88,12 +98,19 @@ export const SkillSchema = z.object({
 });
 export type Skill = z.infer<typeof SkillSchema>;
 
-/** Public operation representation (GET /v1/operations/{id}). */
+/**
+ * Public operation representation (GET /v1/operations/{id}).
+ *
+ * `done` is true once `state` is terminal (ACTIVE or FAILED) and never changes back. A client
+ * that polls stops on `done`; the primary way to learn of completion is the `skill.*` webhook,
+ * which carries the same `operation_id` and final `state`.
+ */
 export const OperationSchema = z.object({
   operation_id: z.string(),
   skill_id: z.string(),
   type: z.string(),
   state: OperationStateSchema,
+  done: z.boolean(),
   error: z.string().nullable(),
 });
 export type Operation = z.infer<typeof OperationSchema>;

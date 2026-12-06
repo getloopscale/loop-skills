@@ -125,13 +125,13 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     boss = await startBoss();
     sender = new StubSender();
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
-    const enqueuer = createWebhookEnqueuer({ endpointsStore, queue: boss, logger: createNoopLogger() });
+    const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), enqueuer);
     await registerWorker({ queue: boss, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
-      deliveryHandler: createWebhookDeliveryHandler({ endpointsStore, sender, logger: createNoopLogger() }),
-      dlqHandler: createWebhookDlqHandler({ endpointsStore, logger: createNoopLogger() }),
+      deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor: () => endpointsStore, sender, logger: createNoopLogger() }),
+      dlqHandler: createWebhookDlqHandler({ endpointsStoreFor: () => endpointsStore, logger: createNoopLogger() }),
     });
   });
   beforeEach(async () => {
@@ -212,7 +212,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     });
     await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '5 minutes' WHERE id = 'whd_orphan'");
 
-    const reconciler = createWebhookReconciler({ endpointsStore, queue: boss, logger: createNoopLogger() });
+    const reconciler = createWebhookReconciler({ listWorkspaces: () => Promise.resolve([DEFAULT_WORKSPACE_ID]), endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
     expect(await reconciler.runOnce()).toBe(1); // claimed + re-enqueued
 
     await waitFor(async () => (await deliveryRow('whd_orphan'))?.delivered_at !== null);
@@ -247,7 +247,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     await endpointsStore.recordDelivery({ id: 'whd_2rec', endpointId: 'whe_2rec', eventType: 'skill.created', traceId: 'tr-test', payload: { k: 1 } });
     await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '5 minutes' WHERE id = 'whd_2rec'");
 
-    const reconciler = createWebhookReconciler({ endpointsStore, queue: boss, logger: createNoopLogger() });
+    const reconciler = createWebhookReconciler({ listWorkspaces: () => Promise.resolve([DEFAULT_WORKSPACE_ID]), endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
     const [a, b] = await Promise.all([reconciler.runOnce(), reconciler.runOnce()]);
     expect(a + b).toBe(1); // claimed by exactly one sweep — no double-claim
 
@@ -264,7 +264,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     // ...but the job vanished without a terminal stamp; age it past the stuck window.
     await getPool().query("UPDATE webhook_deliveries SET enqueued_at = now() - interval '20 minutes' WHERE id = 'whd_stuck'");
 
-    const reconciler = createWebhookReconciler({ endpointsStore, queue: boss, logger: createNoopLogger(), stuckGraceMs: 600_000 });
+    const reconciler = createWebhookReconciler({ listWorkspaces: () => Promise.resolve([DEFAULT_WORKSPACE_ID]), endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger(), stuckGraceMs: 600_000 });
     expect(await reconciler.runOnce()).toBe(1); // re-driven via the stuck sweep
     await waitFor(async () => (await deliveryRow('whd_stuck'))?.delivered_at !== null);
   });

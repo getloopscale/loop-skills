@@ -42,7 +42,7 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
 
   it('DLQ handler marks the delivery failed (retries exhausted)', async () => {
     await seedDelivery('dlq', { enqueue: true });
-    const handler = createWebhookDlqHandler({ endpointsStore: store(), logger: createNoopLogger() });
+    const handler = createWebhookDlqHandler({ endpointsStoreFor: () => store(), logger: createNoopLogger() });
     await handler({ delivery_id: 'whd_dlq', endpoint_id: 'whe_dlq', trace_id: 'tr-test', payload: {} });
     const row = await store().getDeliveryById('whd_dlq');
     expect(row?.failedAt).not.toBeNull();
@@ -50,7 +50,7 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
 
   it('delivery handler is a no-op when the delivery row is gone', async () => {
     const sender = new CountingSender();
-    const handler = createWebhookDeliveryHandler({ endpointsStore: store(), sender, logger: createNoopLogger() });
+    const handler = createWebhookDeliveryHandler({ endpointsStoreFor: () => store(), sender, logger: createNoopLogger() });
     await handler({ delivery_id: 'whd_missing', endpoint_id: 'whe_missing', trace_id: 'tr-test', payload: {} });
     expect(sender.calls).toBe(0); // never attempted a send
   });
@@ -58,7 +58,7 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
   it('delivery handler marks failed (no send) when the endpoint is inactive', async () => {
     await seedDelivery('inactive', { active: false });
     const sender = new CountingSender();
-    const handler = createWebhookDeliveryHandler({ endpointsStore: store(), sender, logger: createNoopLogger() });
+    const handler = createWebhookDeliveryHandler({ endpointsStoreFor: () => store(), sender, logger: createNoopLogger() });
     await handler({ delivery_id: 'whd_inactive', endpoint_id: 'whe_inactive', trace_id: 'tr-test', payload: {} });
     expect(sender.calls).toBe(0);
     expect((await store().getDeliveryById('whd_inactive'))?.failedAt).not.toBeNull();
@@ -66,7 +66,7 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
 
   it('delivery handler delivers a healthy endpoint (terminal idempotent on re-run)', async () => {
     await seedDelivery('ok', { enqueue: true });
-    const handler = createWebhookDeliveryHandler({ endpointsStore: store(), sender: okSender, logger: createNoopLogger() });
+    const handler = createWebhookDeliveryHandler({ endpointsStoreFor: () => store(), sender: okSender, logger: createNoopLogger() });
     await handler({ delivery_id: 'whd_ok', endpoint_id: 'whe_ok', trace_id: 'tr-test', payload: {} });
     const first = await store().getDeliveryById('whd_ok');
     expect(first?.deliveredAt).not.toBeNull();

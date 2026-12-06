@@ -1,5 +1,5 @@
 import { type WebhookEndpoint, type WebhookEventType } from 'loopskills/contract';
-import { type WebhookDeliveryRow, webhookDeliveries, webhookEndpoints } from 'loopskills/db';
+import { type WebhookDeliveryRow, webhookDeliveries, webhookEndpoints, webhookWorkspaces } from 'loopskills/db';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
@@ -126,6 +126,10 @@ export function createWebhookEndpointsStore(db: Db, workspaceId: string): Webhoo
   const wsDelivery = eq(webhookDeliveries.workspaceId, workspaceId);
   return {
     async create(input) {
+      // Registered before the endpoint, so the reconciler can never hold a delivery of a
+      // workspace it does not know. A registration left behind by a failed insert only
+      // costs one empty sweep.
+      await db.insert(webhookWorkspaces).values({ workspaceId }).onConflictDoNothing();
       await db.insert(webhookEndpoints).values({
         workspaceId,
         id: input.id,
@@ -255,4 +259,14 @@ export function createWebhookEndpointsStore(db: Db, workspaceId: string): Webhoo
       return rows.map(toRecord);
     },
   } satisfies WebhookEndpointsStore;
+}
+
+/**
+ * The workspaces that have, or had, a webhook endpoint (migration 0018). The table sits
+ * outside row-level security, so `db` may be on the raw pool: the reconciler calls this with
+ * no workspace scope and then sweeps each workspace inside its own.
+ */
+export async function listWebhookWorkspaces(db: Db): Promise<string[]> {
+  const rows = await db.select({ workspaceId: webhookWorkspaces.workspaceId }).from(webhookWorkspaces);
+  return rows.map((r) => r.workspaceId);
 }
