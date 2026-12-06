@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 
 import { describe, expect, it } from 'vitest';
 
@@ -48,10 +48,11 @@ describe('a suíte de integração não pode ficar verde sem medir nada', () => 
         ],
         { cwd: API, env: { ...process.env, LOOPSKILLS_PG_URI: '', DATABASE_URL: '', ...env }, timeout: 120_000 },
       );
-      return { code: 0, saida: stdout + stderr };
+      // The forge runner gets colored output, which splits `Test Files  1 skipped (1)` with escape codes.
+      return { code: 0, saida: stripVTControlCharacters(stdout + stderr) };
     } catch (err) {
       const e = err as { code?: number; stdout?: string; stderr?: string };
-      return { code: e.code ?? -1, saida: (e.stdout ?? '') + (e.stderr ?? '') };
+      return { code: e.code ?? -1, saida: stripVTControlCharacters((e.stdout ?? '') + (e.stderr ?? '')) };
     }
   };
 
