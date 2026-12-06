@@ -56,6 +56,23 @@ oráculo para mapear a API. Backend de auth indisponível responde **503**, nunc
 | Rate limit **em memória**, sem Redis | Restrição de stack declarada no ROADMAP. Consequência assumida: com N réplicas o limite efetivo é N × limite. Contém abuso acidental; **não** é suficiente contra abuso deliberado, cujo lugar é a borda. | — (declarado no código) |
 | Resolver de distribuição **não** escopado por workspace | Única exceção ao padrão de factory: quem apresenta o token é o cliente de um publisher que ainda não sabemos qual é. Descobrir o workspace é o *resultado* da resolução. | ADR 0005 § M20 |
 
+## Operation completion
+
+Writes that do background work (create, update and delete a skill) answer with an
+`operation_id`. The operation starts in `CREATING`, `UPDATING` or `DELETING` and ends in one
+of two terminal states, which it never leaves:
+
+| state | meaning |
+|---|---|
+| `ACTIVE` | the work succeeded |
+| `FAILED` | the work failed; `error` says why |
+
+Register an endpoint in `/v1/webhookEndpoints` to learn of completion: the `skill.created`,
+`skill.updated` and `skill.deleted` events carry the `operation_id` and the final `state`.
+Polling `GET /v1/operations/{id}` is the fallback, and its `done` field turns `true` on the
+terminal state, so a client stops on `done` without knowing the state names. The list lives in
+code as `TERMINAL_OPERATION_STATES` (`packages/core/src/contract/index.ts`).
+
 ## Observabilidade
 
 Uma linha estruturada por requisição, com `trace_id` propagado pelo módulo do M9 —

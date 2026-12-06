@@ -16,6 +16,10 @@ Usada por membros do workspace. Emitida por um `admin` em `POST /v1/admin/keys`.
    emissão; correlacione com o log de acesso).
 3. **Só então revogue** a antiga: `DELETE /v1/admin/keys/{keyId}`.
 
+Finding a `key_id` that was not kept: `GET /v1/admin/keys` (role `admin`) lists the
+workspace's keys with `key_id`, `user_id`, `scopes`, `create_time`, `expires_at` and
+`revoked_at`, newest first. It never returns the token or its hash.
+
 Revogar antes de distribuir inverte a ordem e produz exatamente a queda que a coexistência
 existe para evitar.
 
@@ -60,6 +64,7 @@ comprometido, independentemente de ter sido usado**. Revogar é barato; auditar 
 
 1. Revogue imediatamente (`DELETE /v1/admin/keys/{keyId}` ou revogação do token de
    distribuição).
+   If the `key_id` is unknown, look it up in `GET /v1/admin/keys` by owner and creation time.
 2. Emita a substituta.
 3. Verifique o log de acesso da credencial exposta em busca de uso não reconhecido.
 

@@ -12,6 +12,12 @@ export declare const OperationStateSchema: z.ZodEnum<{
     FAILED: "FAILED";
 }>;
 export type OperationState = z.infer<typeof OperationStateSchema>;
+/**
+ * States an operation never leaves. ACTIVE means the work succeeded; it is the success state,
+ * not "still running". The `skill.*` webhook fires on entering either one.
+ */
+export declare const TERMINAL_OPERATION_STATES: readonly OperationState[];
+export declare function isTerminalOperationState(state: OperationState): boolean;
 /** Webhook event types emitted on operation completion. */
 export declare const WebhookEventTypeSchema: z.ZodEnum<{
     "skill.created": "skill.created";
@@ -90,7 +96,13 @@ export declare const SkillSchema: z.ZodObject<{
     state: z.ZodString;
 }, z.core.$strip>;
 export type Skill = z.infer<typeof SkillSchema>;
-/** Public operation representation (GET /v1/operations/{id}). */
+/**
+ * Public operation representation (GET /v1/operations/{id}).
+ *
+ * `done` is true once `state` is terminal (ACTIVE or FAILED) and never changes back. A client
+ * that polls stops on `done`; the primary way to learn of completion is the `skill.*` webhook,
+ * which carries the same `operation_id` and final `state`.
+ */
 export declare const OperationSchema: z.ZodObject<{
     operation_id: z.ZodString;
     skill_id: z.ZodString;
@@ -102,6 +114,7 @@ export declare const OperationSchema: z.ZodObject<{
         ACTIVE: "ACTIVE";
         FAILED: "FAILED";
     }>;
+    done: z.ZodBoolean;
     error: z.ZodNullable<z.ZodString>;
 }, z.core.$strip>;
 export type Operation = z.infer<typeof OperationSchema>;
@@ -1084,7 +1097,7 @@ export { type PayloadErrorCode, type PayloadFile, type PayloadValidator, Payload
 export { type SecretFinding, type SecretScanner, } from './domain/secret-scanner.js';
 export { type SkillValidationDeps, type SkillValidationOk, type SkillValidationFail, type SkillValidationResult, validateSkillPayload, } from './domain/skill-validation.js';
 export { MAX_COMPRESSION_RATIO, MAX_DESCRIPTION_LENGTH, MAX_FOLDER_DEPTH, MAX_NAME_LENGTH, MAX_SINGLE_FILE_BYTES, MAX_UNCOMPRESSED_TOTAL_BYTES, MAX_ZIP_ENTRIES, } from './domain/limits.js';
-export { type Operation, OperationSchema, type OperationState, OperationStateSchema, type RetrieveStrategy, RetrieveStrategySchema, type RetrieveParamsInput, RetrieveParamsSchema, type RetrieveResult, RetrieveResultSchema, type Skill, SkillSchema, type SkillInput, SkillInputSchema, type WebhookEndpoint, WebhookEndpointSchema, type WebhookEndpointCreate, WebhookEndpointCreateSchema, type WebhookEndpointCreated, WebhookEndpointCreatedSchema, type WebhookEventType, WebhookEventTypeSchema, type WebhookPayload, WebhookPayloadSchema, } from './contract/index.js';
+export { type Operation, OperationSchema, type OperationState, OperationStateSchema, isTerminalOperationState, TERMINAL_OPERATION_STATES, type RetrieveStrategy, RetrieveStrategySchema, type RetrieveParamsInput, RetrieveParamsSchema, type RetrieveResult, RetrieveResultSchema, type Skill, SkillSchema, type SkillInput, SkillInputSchema, type WebhookEndpoint, WebhookEndpointSchema, type WebhookEndpointCreate, WebhookEndpointCreateSchema, type WebhookEndpointCreated, WebhookEndpointCreatedSchema, type WebhookEventType, WebhookEventTypeSchema, type WebhookPayload, WebhookPayloadSchema, } from './contract/index.js';
 export { NonRetriableOperationError } from './domain/operation-errors.js';
 export { type WebhookSender, type WebhookSendRequest, type WebhookSendResponse, } from './domain/webhook-sender.js';
 export { operations, type OperationRow, skills, type SkillRow, } from './infrastructure/db/schema.js';

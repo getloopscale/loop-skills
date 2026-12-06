@@ -12,7 +12,11 @@
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
-import { detectarRegressoes, type ResultadoEval } from '../src/eval/regression-gate.js';
+import {
+  detectRegressions,
+  parseEvalResults,
+  type EvalResult,
+} from '../src/eval/regression-gate.js';
 import { idsDaResposta } from '../src/eval/retrieve-response.js';
 
 interface Caso {
@@ -26,7 +30,7 @@ interface Dataset {
   readonly cases: readonly Caso[];
 }
 
-type Resultado = ResultadoEval;
+type Resultado = EvalResult;
 
 const BASE = process.env['LOOPSKILLS_BASE_URL'] ?? 'http://127.0.0.1:8080';
 const TOKEN = process.env['LOOPSKILLS_TOKEN'] ?? '';
@@ -106,8 +110,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as Resultado[];
-  const regressions = detectarRegressoes(results, baseline);
+  const baseline = parseEvalResults(JSON.parse(readFileSync(baselinePath, 'utf8')), baselinePath);
+  const regressions = detectRegressions(results, baseline);
 
   if (regressions.length > 0) {
     console.error(`\nREGRESSION: ${regressions.length} skill(s) stopped being found:`);

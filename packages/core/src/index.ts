@@ -73,6 +73,8 @@ export {
   OperationSchema,
   type OperationState,
   OperationStateSchema,
+  isTerminalOperationState,
+  TERMINAL_OPERATION_STATES,
   type RetrieveStrategy,
   RetrieveStrategySchema,
   type RetrieveParamsInput,

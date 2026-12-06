@@ -50,8 +50,13 @@ overrides:
   sigstore: '>=4.1.1' # CVE-2026-48815
   picomatch: '>=4.0.4' # CVE-2026-33671
   cross-spawn: '^7.1.0' # CVE-2026-137199 (CRITICAL); transitive via @modelcontextprotocol/sdk, which declares ^7.0.5
-  brace-expansion: '>=2.1.2' # CVE-2026-13149, CVE-2026-14257
-  fast-uri: '^3.1.7' # GHSA-7p8r-x3mc-p8w7, CVE-2026-75899, -75931, -75975, -76172, -84292 (HIGH); transitive via @modelcontextprotocol/sdk>ajv. Caret, not >=: ajv 8.20 declares ^3.0.1, and >= had moved it onto fast-uri 4.x
-  hono: '>=4.12.27' # GHSA-8j4g-w8fx-2239 — de-duplicação de header no adapter de API Gateway v1
+  brace-expansion: '^5.0.12' # CVE-2026-13149, CVE-2026-14257; GHSA-3jxr-9vmj-r5cp, GHSA-mh99-v99m-4gvg, GHSA-rgw5-rvv9-x895, GHSA-6j4f-fj2g-mc7p, GHSA-qhr7-859c-m2p7 (HIGH), GHSA-q2hr-2g5m-vwhr; dev-only via eslint>minimatch, which already resolved 5.x under the previous '>=2.1.2'
+  js-yaml: '^4.3.2' # GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh (HIGH); dev-only via eslint>@eslint/eslintrc, which declares ^4.1.0 and a lockfile refresh left on 4.2.0
+  vite: '^8.1.6' # GHSA-587h-7wmj-h5pm (HIGH), GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw, GHSA-rq7h-c2jc-7f22; dev-only. vitest takes vite as a peer, and an override alone left the auto-installed peer on 8.0.16, so the root package.json also declares vite ^8.1.6
+  fast-uri: '^3.1.9' # GHSA-7p8r-x3mc-p8w7, CVE-2026-75899, -75931, -75975, -76172, -84292 (HIGH); transitive via @modelcontextprotocol/sdk>ajv. Caret, not >=: ajv 8.20 declares ^3.0.1, and >= had moved it onto fast-uri 4.x
+  hono: '^4.13.16' # GHSA-8j4g-w8fx-2239 and the 4.13.x advisories pnpm audit --prod reported on 2026-12-06 (csrf, mount, RegExpRouter, serveStatic, validator, parseBody)
   proxy-addr: '^2.0.8' # GHSA-jqcg-44mw-7w3h (CRITICAL); transitive via @modelcontextprotocol/sdk>express, which declares ^2.0.7
+  '@hono/node-server': '^2.1.6' # serveStatic double decoding, backslash path separator, unhandled ECONNRESET (all fixed in 2.1.6); transitive via @modelcontextprotocol/sdk, which declares ^1.19.9 || ^2.0.5
+  qs: '^6.17.1' # qs advisories up to 6.16.0 (isBuffer DoS, array-limit bypass, comma stringify); transitive via @modelcontextprotocol/sdk>express and body-parser
+  ip-address: '^10.7.4' # ip-address advisories up to 10.7.3 (link-local, subnet family, zone identifier); transitive via @modelcontextprotocol/sdk>express-rate-limit
   body-parser: '^2.4.0' # GHSA-27r3-jxmh-p828 (HIGH); transitive via @modelcontextprotocol/sdk>express, which declares ^2.2.1

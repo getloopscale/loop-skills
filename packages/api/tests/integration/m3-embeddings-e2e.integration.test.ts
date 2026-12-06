@@ -8,13 +8,14 @@ import { createDb } from '../../src/server/db.js';
 import { createEmbedEnqueuer, createEmbedSkillHandler, registerEmbedWorker } from '../../src/server/embed/embed-worker.js';
 import { createNoopLogger } from '../../src/server/logger.js';
 import { type AppEnv } from '../../src/server/principal-context.js';
+import { createQueue, JOB_NAMES } from '../../src/server/queue/queue.js';
 import { createEmbeddingsStore } from '../../src/server/store/embeddings-store.js';
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
-import { describeIntegration } from './_helpers/env.js';
+import { describeIntegration, PG_URI } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -66,7 +67,9 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
   let app: Hono<AppEnv>;
 
   beforeAll(async () => {
-    boss = await startBoss();
+    // Own pg-boss schema: the swap test asserts which embedder wrote the row, so no other
+    // consumer of this database may take these jobs (see the isolation test below).
+    boss = await startBoss({ schema: 'pgboss_m3_embeddings_e2e' });
     const embeddingsStore = createEmbeddingsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const embedEnqueuer = createEmbedEnqueuer({ queue: boss, embeddingsStoreFor: () => embeddingsStore, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), embedEnqueuer);
@@ -111,6 +114,26 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
       ['e2e-swap'],
     );
     expect(r.rows[0]).toMatchObject({ provider: 'openai', model: 'swapped-model' });
+  });
+
+  it('another pg-boss client on the same database cannot take this file\'s jobs', async () => {
+    // The swap test asserts which embedder wrote the row. Any other consumer of the shared
+    // database (a second test run, a dev server, a worker left by another file) that polls the
+    // same queue can take the embed job and write it with its own embedder, so the result
+    // depended on who else was connected. Stand in for that consumer with a default client.
+    const other = createQueue(PG_URI, { info: () => undefined, error: () => undefined });
+    await other.start();
+    try {
+      const jobId = await boss.send(JOB_NAMES.EMBED_SKILL, {
+        workspaceId: DEFAULT_WORKSPACE_ID,
+        skill_id: 'isolation-probe',
+        revision_id: 'rev_absent',
+      });
+      expect(jobId).not.toBeNull();
+      expect(await other.getJobById(JOB_NAMES.EMBED_SKILL, jobId ?? '')).toBeNull();
+    } finally {
+      await other.stop({ graceful: false });
+    }
   });
 
   it('updating a skill produces a NEW embedding for the new revision (reindex on update)', async () => {
