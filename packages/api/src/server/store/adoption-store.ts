@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { installEvents } from 'loopskills/db';
+import { installEvents } from 'loopscale-skills/db';
 import { and, eq, gte, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

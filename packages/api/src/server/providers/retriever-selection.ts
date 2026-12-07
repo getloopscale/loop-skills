@@ -9,7 +9,7 @@ import {
   type RetrievedSkill,
   type RetrieveStrategy,
   type SkillRetriever,
-} from 'loopskills';
+} from 'loopscale-skills';
 
 /**
  * Folga do teto por requisição sobre o teto por perna. Pequena de propósito: só o bastante

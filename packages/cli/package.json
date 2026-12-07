@@ -1,5 +1,5 @@
 {
-  "name": "loopskills-cli",
+  "name": "loopscale-skills-cli",
   "version": "0.3.1",
   "type": "module",
   "bin": {
@@ -13,7 +13,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "loopskills": "workspace:*",
+    "loopscale-skills": "workspace:*",
     "yazl": "^3.3.1",
     "yauzl": "^3.3.0"
   },
@@ -25,7 +25,7 @@
     "typescript": "^5.4.0",
     "vitest": "^4.0.0"
   },
-  "description": "CLI for loopskills \u2014 publish, install and update agent skills.",
+  "description": "CLI for loopskills — publish, install and update agent skills.",
   "license": "UNLICENSED",
   "files": [
     "dist"

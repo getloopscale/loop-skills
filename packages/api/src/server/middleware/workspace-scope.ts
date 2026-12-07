@@ -11,7 +11,7 @@
  * @see loopskills — workspace-scope.ts, tenant-scoped-pool.ts
  * @see packages/core/src/infrastructure/db/migrations/0016_rls_fail_closed.sql
  */
-import { withWorkspaceScope } from 'loopskills';
+import { withWorkspaceScope } from 'loopscale-skills';
 import type { MiddlewareHandler } from 'hono';
 
 import { getPrincipal } from '../principal-context.js';

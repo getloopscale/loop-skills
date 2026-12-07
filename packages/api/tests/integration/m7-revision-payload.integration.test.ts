@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_ID } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID } from 'loopscale-skills';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';

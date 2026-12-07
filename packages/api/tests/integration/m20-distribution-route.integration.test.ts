@@ -1,4 +1,4 @@
-import { type AuthVerifier } from 'loopskills';
+import { type AuthVerifier } from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';

@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { createStubEmbedder, stubEmbed } from 'loopskills';
+import { createStubEmbedder, stubEmbed } from 'loopscale-skills';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { createDispatchingRetriever } from '../../src/server/providers/retriever-selection.js';

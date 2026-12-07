@@ -2,7 +2,7 @@
  * Regenerate the public-API snapshots.
  *
  * Run ONLY when a change to the public surface is intended:
- *   pnpm --filter loopskills build && npx tsx tests/repo/regenerate-api-surface.mts
+ *   pnpm --filter loopscale-skills build && npx tsx tests/repo/regenerate-api-surface.mts
  *
  * Regenerating is how a deliberate contract change gets recorded — never how a surprise one
  * gets silenced. The diff it produces is the review artifact.
@@ -50,7 +50,7 @@ const distNewest = newestMtime(join(ROOT, 'packages/core/dist'));
 if (distNewest === 0) {
   process.stderr.write(
     'packages/core/dist does not exist — build before snapshotting:\n' +
-      '  pnpm --filter loopskills build\n',
+      '  pnpm --filter loopscale-skills build\n',
   );
   process.exit(1);
 }
@@ -58,7 +58,7 @@ if (srcNewest > distNewest) {
   process.stderr.write(
     'packages/core/src is NEWER than packages/core/dist — the snapshot would record the\n' +
       'previous build. Rebuild first:\n' +
-      '  pnpm --filter loopskills build\n',
+      '  pnpm --filter loopscale-skills build\n',
   );
   process.exit(1);
 }

@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { createId } from '@paralleldrive/cuid2';
-import { type Scope } from 'loopskills';
-import { apiKeys } from 'loopskills/db';
+import { type Scope } from 'loopscale-skills';
+import { apiKeys } from 'loopscale-skills/db';
 import { type Hono } from 'hono';
 
 import { API_KEY_PREFIX } from '../auth/oidc-verifier.js';

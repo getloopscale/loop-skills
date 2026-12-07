@@ -1,5 +1,5 @@
-import { type Scope } from 'loopskills';
-import { apiKeys } from 'loopskills/db';
+import { type Scope } from 'loopscale-skills';
+import { apiKeys } from 'loopscale-skills/db';
 import { eq } from 'drizzle-orm';
 
 import { type ApiKeyRecord, type ApiKeyStore } from '../auth/api-key-verifier.js';

@@ -1,7 +1,7 @@
 {
-  "name": "loopskills-mcp",
+  "name": "loopscale-skills-mcp",
   "version": "0.3.0",
-  "description": "MCP server for loopskills \u2014 skill discovery and loading for agents (stdio and streamable-HTTP).",
+  "description": "MCP server for loopskills — skill discovery and loading for agents (stdio and streamable-HTTP).",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "loopskills": "workspace:*"
+    "loopscale-skills": "workspace:*"
   },
   "engines": {
     "node": ">=20"

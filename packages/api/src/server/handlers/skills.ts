@@ -6,7 +6,7 @@ import {
   type SecretScanner,
   type ValidatedPayload,
   validateSkillPayload,
-} from 'loopskills';
+} from 'loopscale-skills';
 import { type Context, type Hono } from 'hono';
 import yazl from 'yazl';
 

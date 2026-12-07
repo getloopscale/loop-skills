@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { createStubEmbedder } from 'loopskills';
+import { createStubEmbedder } from 'loopscale-skills';
 import { Pool } from 'pg';
 
 import { createDispatchingRetriever } from '../src/server/providers/retriever-selection.js';

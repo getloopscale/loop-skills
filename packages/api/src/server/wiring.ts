@@ -1,4 +1,4 @@
-import { type AuthVerifier, tenantScopedPool, type WebhookSender } from 'loopskills';
+import { type AuthVerifier, tenantScopedPool, type WebhookSender } from 'loopscale-skills';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
 

@@ -1,4 +1,4 @@
-import { type AuthVerifier, type Principal } from 'loopskills';
+import { type AuthVerifier, type Principal } from 'loopscale-skills';
 
 import { API_KEY_PREFIX } from './oidc-verifier.js';
 

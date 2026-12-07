@@ -1,4 +1,4 @@
-import { createStubEmbedder, type EmbeddingProvider } from 'loopskills';
+import { createStubEmbedder, type EmbeddingProvider } from 'loopscale-skills';
 import { describe, expect, it } from 'vitest';
 
 import {

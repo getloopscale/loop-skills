@@ -4,7 +4,7 @@ import {
   type WebhookEventType,
   DEFAULT_WORKSPACE_ID,
   withWorkspaceScope,
-} from 'loopskills';
+} from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from './logger.js';

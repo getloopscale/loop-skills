@@ -82,7 +82,7 @@ describe('public API surface — emitted .d.ts', () => {
     const present = existsSync(join(ROOT, CORE_DTS));
     expect(
       present,
-      `${CORE_DTS} is missing — run \`pnpm --filter loopskills build\` before this gate`,
+      `${CORE_DTS} is missing — run \`pnpm --filter loopscale-skills build\` before this gate`,
     ).toBe(true);
   });
 

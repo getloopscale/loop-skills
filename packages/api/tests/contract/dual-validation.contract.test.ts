@@ -1,4 +1,4 @@
-import { type Principal } from 'loopskills';
+import { type Principal } from 'loopscale-skills';
 import { describe, expect, it } from 'vitest';
 
 import { createDualValidationVerifier } from '../../src/server/auth/dual-validation.js';

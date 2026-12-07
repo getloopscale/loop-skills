@@ -1,5 +1,5 @@
-import { type WorkspaceRole } from 'loopskills';
-import { workspaceUsers } from 'loopskills/db';
+import { type WorkspaceRole } from 'loopscale-skills';
+import { workspaceUsers } from 'loopscale-skills/db';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

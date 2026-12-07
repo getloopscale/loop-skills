@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-import { type AuthVerifier, type Principal, type Scope } from 'loopskills';
+import { type AuthVerifier, type Principal, type Scope } from 'loopscale-skills';
 
 /** Uma chave de API persistida. O `tokenHash` é sha256 hex — o token cru nunca é guardado. */
 export interface ApiKeyRecord {

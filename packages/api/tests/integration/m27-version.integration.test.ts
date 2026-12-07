@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_ID } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID } from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';

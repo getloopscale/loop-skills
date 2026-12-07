@@ -1,4 +1,4 @@
-import { withWorkspaceScope } from 'loopskills';
+import { withWorkspaceScope } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';

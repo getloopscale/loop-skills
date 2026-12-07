@@ -1,4 +1,4 @@
-import { DEFAULT_PRINCIPAL, type Principal } from 'loopskills';
+import { DEFAULT_PRINCIPAL, type Principal } from 'loopscale-skills';
 import { type Context } from 'hono';
 
 /**

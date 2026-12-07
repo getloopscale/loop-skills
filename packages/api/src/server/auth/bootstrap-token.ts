@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import { type AuthVerifier, type Principal, type Scope } from 'loopskills';
+import { type AuthVerifier, type Principal, type Scope } from 'loopscale-skills';
 
 /**
  * Bootstrap token — a credencial de PRIMEIRO acesso (M12 DoD #1).

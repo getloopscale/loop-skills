@@ -1,5 +1,5 @@
 /**
- * Validadores de payload — barril do subpath `loopskills/validators`.
+ * Validadores de payload — barril do subpath `loopscale-skills/validators`.
  *
  * Vivem no `core` e não no `api` porque a CLI precisa deles no caminho de PRODUÇÃO
  * (`loopskills validate` e `publish` validam antes de enviar). Enquanto moravam no servidor,

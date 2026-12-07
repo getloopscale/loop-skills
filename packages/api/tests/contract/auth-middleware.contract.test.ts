@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_ID, type Principal } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID, type Principal } from 'loopscale-skills';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 

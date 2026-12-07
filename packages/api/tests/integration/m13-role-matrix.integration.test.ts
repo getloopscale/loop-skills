@@ -1,4 +1,4 @@
-import { type Principal, type WorkspaceRole } from 'loopskills';
+import { type Principal, type WorkspaceRole } from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
