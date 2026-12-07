@@ -1,6 +1,6 @@
 {
   "name": "loopscale-skills",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "exports": {
     ".": {
@@ -40,20 +40,19 @@
     "yaml": "^2.8.4",
     "zod": "^4.6.6",
     "yauzl": "^3.3.0",
-    "@secretlint/core": "^11.3.1",
-    "@secretlint/secretlint-rule-preset-recommend": "^11.3.1"
+    "@secretlint/core": "^14.1.0",
+    "@types/pg": "^8.11.0"
   },
   "optionalDependencies": {
     "openai": "^6.41.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/pg": "^8.11.0",
     "drizzle-kit": "^0.31.0",
     "typescript": "^5.4.0",
     "vitest": "^4.0.0",
     "@types/yauzl": "^2.10.3",
-    "@secretlint/types": "^11.3.1"
+    "@secretlint/types": "^14.1.0"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
