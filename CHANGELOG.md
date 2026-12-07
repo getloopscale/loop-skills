@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Installing the packages no longer prints a deprecation warning for `@secretlint/secretlint-rule-preset-recommend`: the secret scan uses secretlint 14, where the recommended rules ship inside `@secretlint/core` under the same rule ids (#211).
+- The pool types that `loopscale-skills` declares (`tenantScopedPool`) resolve for consumers: `@types/pg` moved from `devDependencies` to `dependencies`, so they no longer degrade to `any` (#210).
 
 ## [0.18.0] - 2026-12-07
 

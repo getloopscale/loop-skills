@@ -146,6 +146,9 @@ importers:
       '@secretlint/core':
         specifier: ^14.1.0
         version: 14.1.0
+      '@types/pg':
+        specifier: ^8.11.0
+        version: 8.20.0
       drizzle-orm:
         specifier: ^0.45.0
         version: 0.45.2(@types/pg@8.20.0)(pg@8.22.0)
@@ -168,9 +171,6 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.43
-      '@types/pg':
-        specifier: ^8.11.0
-        version: 8.20.0
       '@types/yauzl':
         specifier: ^2.10.3
         version: 2.10.3
