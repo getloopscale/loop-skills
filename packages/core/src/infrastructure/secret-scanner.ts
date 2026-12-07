@@ -1,7 +1,7 @@
 import { extname } from 'node:path';
 
 import { lintSource } from '@secretlint/core';
-import { rules as presetRecommendRules } from '@secretlint/secretlint-rule-preset-recommend';
+import { recommendedRules } from '@secretlint/core/builtin';
 import type { SecretLintCoreConfig } from '@secretlint/types';
 
 import {
@@ -12,16 +12,15 @@ import {
 
 // @secretlint/core expects flat rule descriptors `{ id, rule: <creator> }` in
 // config.rules (preset expansion is the config-loader's job, which we bypass).
-// The preset exposes its rule creators in `rules`; wrap each as a descriptor.
-// One contained cast (not `any`) — the structure is correct at runtime.
-const presetRules = presetRecommendRules as readonly { meta: { id: string } }[];
-const config = {
-  rules: presetRules.map((rule) => ({ id: rule.meta.id, rule })),
-} as unknown as SecretLintCoreConfig;
+// Since secretlint 14 the recommended preset ships inside @secretlint/core as
+// `recommendedRules`, under the ids of the former rule packages (#211).
+const config: SecretLintCoreConfig = {
+  rules: recommendedRules.map((rule) => ({ id: rule.meta.id, rule })),
+};
 
 /**
  * secretlint-backed SecretScanner. Scans each extracted text file in-memory
- * (no disk write, no physical file path) using the curated preset-recommend
+ * (no disk write, no physical file path) using the curated recommended
  * ruleset. Returns only the rule id + file — the raw secret value is never
  * carried (security + Unbreakable Rule 8). `maskSecrets` is on as defence in depth.
  */

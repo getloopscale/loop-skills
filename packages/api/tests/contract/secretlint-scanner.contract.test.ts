@@ -25,6 +25,13 @@ describe('secretlint secret scanner', () => {
     expect(findings).toHaveLength(0);
   });
 
+  // The rule ids are part of what a caller sees (`type`). secretlint 14 moved the recommended
+  // rules into @secretlint/core under the ids of the former packages; the id must not change.
+  it('names the rule that matched by its secretlint id', async () => {
+    const findings = await scanner.scan([{ path: 'a.txt', content: `token=${FAKE_TOKEN}` }]);
+    expect(findings.map((f) => f.type)).toContain('@secretlint/secretlint-rule-github');
+  });
+
   it('never carries the raw secret value (only file + type)', async () => {
     const findings = await scanner.scan([{ path: 'a.txt', content: `token=${FAKE_TOKEN}` }]);
     expect(findings.length).toBeGreaterThanOrEqual(1);

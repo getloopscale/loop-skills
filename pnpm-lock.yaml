@@ -64,11 +64,8 @@ importers:
         specifier: ^2.3.1
         version: 2.3.1
       '@secretlint/core':
-        specifier: ^11.3.1
-        version: 11.7.1
-      '@secretlint/secretlint-rule-preset-recommend':
-        specifier: ^11.3.1
-        version: 11.7.1
+        specifier: ^14.1.0
+        version: 14.1.0
       drizzle-orm:
         specifier: ^0.45.0
         version: 0.45.2(@types/pg@8.20.0)(pg@8.22.0)
@@ -92,8 +89,8 @@ importers:
         version: 3.3.1
     devDependencies:
       '@secretlint/types':
-        specifier: ^11.3.1
-        version: 11.7.1
+        specifier: ^14.1.0
+        version: 14.1.0
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.43
@@ -147,11 +144,8 @@ importers:
   packages/core:
     dependencies:
       '@secretlint/core':
-        specifier: ^11.3.1
-        version: 11.7.1
-      '@secretlint/secretlint-rule-preset-recommend':
-        specifier: ^11.3.1
-        version: 11.7.1
+        specifier: ^14.1.0
+        version: 14.1.0
       drizzle-orm:
         specifier: ^0.45.0
         version: 0.45.2(@types/pg@8.20.0)(pg@8.22.0)
@@ -169,8 +163,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@secretlint/types':
-        specifier: ^11.3.1
-        version: 11.7.1
+        specifier: ^14.1.0
+        version: 14.1.0
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.43
@@ -864,23 +858,23 @@ packages:
   '@rtsao/scc@1.1.0':
     resolution: {integrity: sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==}
 
-  '@secretlint/core@11.7.1':
-    resolution: {integrity: sha512-D1a/6U3JT2hhs+OpocAf1j+2t79ExrFqNm8j7pilhCQqpJ9QIEexGs1ty3v9wDACm48v0PFhCNCyn4hyctGYig==}
-    engines: {node: '>=20.0.0'}
+  '@secretlint/core@14.1.0':
+    resolution: {integrity: sha512-K5fi9/LdFKL9M/sldhIGRUKZrhRWOTO/ARSqgjFzmQS+PX4yI4Is3jZzm+wpQXZZxr/5C9EnOtrNV0QartbEvg==}
+    engines: {node: '>=22.0.0'}
 
-  '@secretlint/profiler@11.7.1':
-    resolution: {integrity: sha512-Fa1fCVT4izv8PRXL8t4KB6FwBEL2OYqOYtNsyssWd7giNoNcohCoLGnDhJNLcTxTyTqkDzLlGV0M4CYsCkcfZQ==}
+  '@secretlint/profiler@14.1.0':
+    resolution: {integrity: sha512-TWia4qNyW3aUTR5nMcGhu3tc7qFHMBA9U16PB/sCCqZwuuc8tyvggqRNiPr/FUOzFCZsnCwL69tu8k5z+O9svQ==}
+    engines: {node: '>=22.0.0'}
 
-  '@secretlint/secretlint-rule-preset-recommend@11.7.1':
-    resolution: {integrity: sha512-LsiEhDWoXi9GNx1Zp5eYRNajeUvBrZ82h3k/vzFqo0WoSdmpyDnkkzBTLXqWqj1VNyPCcTwlxOqnEmlz6lXc7A==}
-    engines: {node: '>=20.0.0'}
-
-  '@secretlint/types@11.7.1':
-    resolution: {integrity: sha512-bIkBwIdQScZX5xm3DsLp3oL5U/KKUYWgmst39dZsDi55X9tKuPd7/uVpO1PqNrDW1I0QD5t6es/2LonG5RjxXg==}
-    engines: {node: '>=20.0.0'}
+  '@secretlint/types@14.1.0':
+    resolution: {integrity: sha512-Z4VJk5upfLfanrjDbYwTJN1WK+KmZygoCoi1kvPdfS1KyNsLQIqCBG3ALNJLQV+hhHKD1qD3DfT+RLChaHyXGQ==}
+    engines: {node: '>=22.0.0'}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
+  '@textlint/regexp-string-matcher@2.0.4':
+    resolution: {integrity: sha512-wK/RrUO/UsfxKa/Flhu2583n2Om38w4Ds5uh4nMedIX/+wL1uL9FH8vgK9YDlsO4jNkp5LbjTp5XDnQTd1VYPg==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -2947,22 +2941,24 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@secretlint/core@11.7.1':
+  '@secretlint/core@14.1.0':
     dependencies:
-      '@secretlint/profiler': 11.7.1
-      '@secretlint/types': 11.7.1
+      '@secretlint/profiler': 14.1.0
+      '@secretlint/types': 14.1.0
+      '@textlint/regexp-string-matcher': 2.0.4
       debug: 4.4.3
+      picomatch: 4.0.7
       structured-source: 4.0.0
     transitivePeerDependencies:
       - supports-color
 
-  '@secretlint/profiler@11.7.1': {}
+  '@secretlint/profiler@14.1.0': {}
 
-  '@secretlint/secretlint-rule-preset-recommend@11.7.1': {}
-
-  '@secretlint/types@11.7.1': {}
+  '@secretlint/types@14.1.0': {}
 
   '@standard-schema/spec@1.1.0': {}
+
+  '@textlint/regexp-string-matcher@2.0.4': {}
 
   '@types/chai@5.2.3':
     dependencies:
