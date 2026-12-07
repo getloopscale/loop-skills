@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
 ### Added
 
 - The webhook reconciler writes a `webhook reconciler heartbeat` line every 20 sweeps (ten minutes at the 30 s interval), with how many sweeps completed, how many failed and how many deliveries were re-driven. An idle sweep logs nothing, so a log without a recent heartbeat now means the reconciler stopped or its sweeps hang. (#180)
