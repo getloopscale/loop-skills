@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { argv } from 'node:process';
-import { pathToFileURL } from 'node:url';
+
 
 import { type SkillValidationDeps } from 'loopskills';
 import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
@@ -13,6 +13,7 @@ import { runRead } from './commands/read.js';
 import { runUpdate } from './commands/update.js';
 import { runValidate } from './commands/validate.js';
 import { loadConfig } from './config.js';
+import { isInvokedAs } from './entrypoint.js';
 
 /** Build the shared validation deps with the SAME adapters the server uses. */
 function realValidation(): SkillValidationDeps {
@@ -110,7 +111,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 
 // Auto-run ONLY when invoked as the binary (not when imported by a test).
 const entry = argv[1];
-if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+if (isInvokedAs(import.meta.url, entry)) {
   main(argv.slice(2))
     .then((code) => {
       process.exitCode = code;
