@@ -26,8 +26,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.6",
     "@paralleldrive/cuid2": "^2.3.1",
-    "@secretlint/core": "^11.3.1",
-    "@secretlint/secretlint-rule-preset-recommend": "^11.3.1",
+    "@secretlint/core": "^14.1.0",
     "loopscale-skills": "workspace:*",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.13.16",
@@ -37,7 +36,7 @@
     "yazl": "^3.3.1"
   },
   "devDependencies": {
-    "@secretlint/types": "^11.3.1",
+    "@secretlint/types": "^14.1.0",
     "@types/node": "^20.0.0",
     "@types/pg": "^8.11.0",
     "@types/yauzl": "^2.10.3",
