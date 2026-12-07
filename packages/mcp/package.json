@@ -1,6 +1,6 @@
 {
   "name": "loopscale-skills-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "MCP server for loopskills — skill discovery and loading for agents (stdio and streamable-HTTP).",
   "license": "UNLICENSED",
   "repository": {

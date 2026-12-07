@@ -1,6 +1,6 @@
 {
   "name": "loopscale-skills-sdk",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "SDK for loopskills — discover and fetch skills, with workspace binding.",
   "license": "UNLICENSED",
   "repository": {
