@@ -1,4 +1,4 @@
-import { skillChannels, skillRevisions } from 'loopskills/db';
+import { skillChannels, skillRevisions } from 'loopscale-skills/db';
 import { and, eq, isNotNull } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

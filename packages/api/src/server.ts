@@ -1,9 +1,9 @@
-import { tenantScopedPool } from 'loopskills';
+import { tenantScopedPool } from 'loopscale-skills';
 import { pathToFileURL } from 'node:url';
 
 import { serve } from '@hono/node-server';
-import { assertEmbeddingDim } from 'loopskills';
-import { runMigrations } from 'loopskills/migrate';
+import { assertEmbeddingDim } from 'loopscale-skills';
+import { runMigrations } from 'loopscale-skills/migrate';
 
 import { createApp } from './server/app.js';
 import { createDb, createPool } from './server/db.js';

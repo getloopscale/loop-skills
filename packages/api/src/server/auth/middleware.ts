@@ -4,7 +4,7 @@ import {
   type Principal,
   type Scope,
   scopeSatisfies,
-} from 'loopskills';
+} from 'loopscale-skills';
 import { type Context, type MiddlewareHandler, type Next } from 'hono';
 
 import { type Logger } from '../logger.js';

@@ -1,4 +1,4 @@
-import { type AuthVerifier, type Principal } from 'loopskills';
+import { type AuthVerifier, type Principal } from 'loopscale-skills';
 
 /**
  * Prefixo das chaves emitidas pela casa.

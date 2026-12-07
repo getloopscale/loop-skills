@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { type Principal } from 'loopskills';
+import { type Principal } from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';

@@ -1,5 +1,5 @@
-import { parseLifecycle, InvalidLifecycleError, type SkillLifecycle } from 'loopskills';
-import { skills } from 'loopskills/db';
+import { parseLifecycle, InvalidLifecycleError, type SkillLifecycle } from 'loopscale-skills';
+import { skills } from 'loopscale-skills/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import { type Hono } from 'hono';
 

@@ -1,7 +1,7 @@
 import {
   type WebhookSendRequest,
   type WebhookSendResponse,
-  type WebhookSender, DEFAULT_WORKSPACE_ID }  from 'loopskills';
+  type WebhookSender, DEFAULT_WORKSPACE_ID }  from 'loopscale-skills';
 import { type Hono } from 'hono';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';

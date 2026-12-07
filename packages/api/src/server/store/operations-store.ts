@@ -3,8 +3,8 @@ import {
   type Operation,
   type OperationState,
   OperationStateSchema,
-} from 'loopskills/contract';
-import { operations } from 'loopskills/db';
+} from 'loopscale-skills/contract';
+import { operations } from 'loopscale-skills/db';
 import { and, eq } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

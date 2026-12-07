@@ -1,4 +1,4 @@
-import { type MatchedLeg, type RetrievedSkill } from 'loopskills';
+import { type MatchedLeg, type RetrievedSkill } from 'loopscale-skills';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 

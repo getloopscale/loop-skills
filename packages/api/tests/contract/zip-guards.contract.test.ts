@@ -5,7 +5,7 @@ import {
   isSymlink,
   newGuardState,
   type ZipEntryMeta,
-} from 'loopskills/validators';
+} from 'loopscale-skills/validators';
 import { describe, expect, it } from 'vitest';
 
 

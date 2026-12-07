@@ -1,7 +1,7 @@
 {
-  "name": "loopskills-sdk",
+  "name": "loopscale-skills-sdk",
   "version": "0.3.0",
-  "description": "SDK for loopskills \u2014 discover and fetch skills, with workspace binding.",
+  "description": "SDK for loopskills — discover and fetch skills, with workspace binding.",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
@@ -31,7 +31,7 @@
     "eval:dogfood": "tsx eval/dogfood-run.ts"
   },
   "dependencies": {
-    "loopskills": "workspace:*"
+    "loopscale-skills": "workspace:*"
   },
   "engines": {
     "node": ">=20"

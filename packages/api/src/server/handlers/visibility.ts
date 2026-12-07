@@ -1,4 +1,4 @@
-import { skills } from 'loopskills/db';
+import { skills } from 'loopscale-skills/db';
 import { and, desc, eq, or } from 'drizzle-orm';
 import { type Hono } from 'hono';
 

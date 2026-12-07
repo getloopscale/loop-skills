@@ -1,4 +1,4 @@
-import { createKeywordRetriever } from 'loopskills';
+import { createKeywordRetriever } from 'loopscale-skills';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';

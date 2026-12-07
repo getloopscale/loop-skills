@@ -6,7 +6,7 @@ import {
   type WebhookSendRequest,
   type WebhookSendResponse,
   type WebhookSender,
-} from 'loopskills';
+} from 'loopscale-skills';
 
 import {
   type AddressPolicy,

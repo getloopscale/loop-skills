@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { createId } from '@paralleldrive/cuid2';
-import { roleSatisfies, type Scope } from 'loopskills';
-import { apiKeys } from 'loopskills/db';
+import { roleSatisfies, type Scope } from 'loopscale-skills';
+import { apiKeys } from 'loopscale-skills/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { type Hono } from 'hono';
 

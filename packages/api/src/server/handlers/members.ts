@@ -1,5 +1,5 @@
-import { roleSatisfies, type WorkspaceRole } from 'loopskills';
-import { MemberAddSchema, MemberChangeRoleSchema } from 'loopskills/contract';
+import { roleSatisfies, type WorkspaceRole } from 'loopscale-skills';
+import { MemberAddSchema, MemberChangeRoleSchema } from 'loopscale-skills/contract';
 import { type Hono } from 'hono';
 
 import { requireRole } from '../auth/require-role.js';

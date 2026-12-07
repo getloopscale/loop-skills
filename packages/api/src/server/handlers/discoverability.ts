@@ -1,4 +1,4 @@
-import { diagnoseDiscoverability, type NeighbourCandidate } from 'loopskills';
+import { diagnoseDiscoverability, type NeighbourCandidate } from 'loopscale-skills';
 import { type Hono } from 'hono';
 
 import { requireScope } from '../auth/middleware.js';

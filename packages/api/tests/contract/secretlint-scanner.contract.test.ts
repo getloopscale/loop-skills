@@ -1,4 +1,4 @@
-import { createSecretlintScanner } from 'loopskills/validators';
+import { createSecretlintScanner } from 'loopscale-skills/validators';
 import { describe, expect, it } from 'vitest';
 
 

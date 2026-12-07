@@ -1,5 +1,5 @@
 import { workspaceScope } from './middleware/workspace-scope.js';
-import { type AuthVerifier, type QueryExecutor } from 'loopskills';
+import { type AuthVerifier, type QueryExecutor } from 'loopscale-skills';
 import {
   DEFAULT_PRINCIPAL,
   type EmbeddingProvider,
@@ -7,9 +7,9 @@ import {
   type Principal,
   type SecretScanner,
   tenantScopedPool,
-} from 'loopskills';
-import { createSecretlintScanner } from 'loopskills/validators';
-import { createYauzlPayloadValidator } from 'loopskills/validators';
+} from 'loopscale-skills';
+import { createSecretlintScanner } from 'loopscale-skills/validators';
+import { createYauzlPayloadValidator } from 'loopscale-skills/validators';
 import { Hono, type Context } from 'hono';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';

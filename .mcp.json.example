@@ -4,7 +4,7 @@
   "mcpServers": {
     "loopskills": {
       "command": "npx",
-      "args": ["-y", "loopskills-mcp"],
+      "args": ["-y", "loopscale-skills-mcp"],
       "env": {
         "LOOPSKILLS_REGISTRY": "https://skills.example.internal",
         "LOOPSKILLS_AUTH": "loopskills_live_…"

@@ -1,4 +1,4 @@
-import { type SkillRetriever } from 'loopskills';
+import { type SkillRetriever } from 'loopscale-skills';
 import { describe, expect, it } from 'vitest';
 
 import { createDispatchingRetriever } from '../../src/server/providers/retriever-selection.js';
