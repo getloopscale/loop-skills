@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-07
+
 ### Fixed
 
 - Installing the packages no longer prints a deprecation warning for `@secretlint/secretlint-rule-preset-recommend`: the secret scan uses secretlint 14, where the recommended rules ship inside `@secretlint/core` under the same rule ids (#211).
