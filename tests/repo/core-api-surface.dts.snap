@@ -3443,7 +3443,7 @@ export declare function createYauzlPayloadValidator(): PayloadValidator;
 import { type SecretScanner } from '../index.js';
 /**
  * secretlint-backed SecretScanner. Scans each extracted text file in-memory
- * (no disk write, no physical file path) using the curated preset-recommend
+ * (no disk write, no physical file path) using the curated recommended
  * ruleset. Returns only the rule id + file — the raw secret value is never
  * carried (security + Unbreakable Rule 8). `maskSecrets` is on as defence in depth.
  */
