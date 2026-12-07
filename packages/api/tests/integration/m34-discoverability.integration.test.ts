@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { createStubEmbedder, stubEmbed, type Principal } from 'loopskills';
+import { createStubEmbedder, stubEmbed, type Principal } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 

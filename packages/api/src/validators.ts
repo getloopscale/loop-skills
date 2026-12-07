@@ -6,4 +6,4 @@
  * produção, e enquanto moravam aqui, publicá-la no npm arrastaria pg-boss, drizzle e hono
  * para dentro de um cliente de linha de comando.
  */
-export { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
+export { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skills/validators';

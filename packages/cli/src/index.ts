@@ -2,8 +2,8 @@
 import { argv } from 'node:process';
 
 
-import { type SkillValidationDeps } from 'loopskills';
-import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
+import { type SkillValidationDeps } from 'loopscale-skills';
+import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skills/validators';
 
 import { CliUsageError, HELP_TEXT, parseCliArgs, resolveArgs } from './args.js';
 import { runInit } from './commands/init.js';

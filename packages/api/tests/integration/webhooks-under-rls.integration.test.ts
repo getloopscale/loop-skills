@@ -1,4 +1,4 @@
-import { type Principal, type WebhookSendRequest, type WebhookSendResponse, type WebhookSender } from 'loopskills';
+import { type Principal, type WebhookSendRequest, type WebhookSendResponse, type WebhookSender } from 'loopscale-skills';
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';

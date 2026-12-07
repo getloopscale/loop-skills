@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
-import { buildLifecycleFilter } from 'loopskills';
-import { RetrieveParamsSchema } from 'loopskills/contract';
+import { buildLifecycleFilter } from 'loopscale-skills';
+import { RetrieveParamsSchema } from 'loopscale-skills/contract';
 import { type Hono } from 'hono';
 
 import { type Logger } from '../logger.js';

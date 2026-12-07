@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_ID, type WebhookSender, withWorkspaceScope } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID, type WebhookSender, withWorkspaceScope } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';

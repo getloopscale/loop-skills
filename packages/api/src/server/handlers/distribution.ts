@@ -1,6 +1,6 @@
 import { requireScope } from '../auth/middleware.js';
 import { type Hono } from 'hono';
-import { withWorkspaceScope } from 'loopskills';
+import { withWorkspaceScope } from 'loopscale-skills';
 
 import { type Db } from '../db.js';
 import { type AppEnv } from '../principal-context.js';
@@ -146,7 +146,7 @@ export function registerDistributionRoutes(app: Hono<AppEnv>, deps: Distribution
       // A resposta descreve o bundle SEM revelar o workspace do publisher: o cliente final não
       // precisa saber o identificador interno de quem o atende, e expô-lo daria a ele um dado
       // para correlacionar publishers entre si.
-      const { bundles: bundlesTable, bundleItems } = await import('loopskills/db');
+      const { bundles: bundlesTable, bundleItems } = await import('loopscale-skills/db');
       const { and, eq } = await import('drizzle-orm');
 
       const rows = await deps.scopedDb

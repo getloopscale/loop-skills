@@ -1,6 +1,6 @@
 import { createId } from '@paralleldrive/cuid2';
-import { assertPublishable, parseVersion, VersionRejectedError } from 'loopskills';
-import { embeddings, skillRevisions, skills } from 'loopskills/db';
+import { assertPublishable, parseVersion, VersionRejectedError } from 'loopscale-skills';
+import { embeddings, skillRevisions, skills } from 'loopscale-skills/db';
 import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';

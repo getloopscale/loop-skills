@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopskills/validators';
+import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skills/validators';
 import { startTestRegistry, type TestRegistry } from 'loopskills-api/testkit';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

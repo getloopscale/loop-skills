@@ -1,4 +1,4 @@
-import { type SkillValidationDeps, validateSkillPayload } from 'loopskills';
+import { type SkillValidationDeps, validateSkillPayload } from 'loopscale-skills';
 
 import { type ParsedCli } from '../args.js';
 import { packageSkill } from '../zip.js';

@@ -8,12 +8,12 @@ const apiSrc = fileURLToPath(new URL('../api/src', import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
-      // O subpath vem ANTES do alias genérico: `loopskills` casaria
-      // `loopskills/validators` e o resolveria como diretório dentro de index.ts.
-      'loopskills/validators': `${coreSrc}/infrastructure/validators.ts`,
-      'loopskills/contract': `${coreSrc}/contract/index.ts`,
-      'loopskills/db': `${coreSrc}/infrastructure/db/schema.ts`,
-      'loopskills': `${coreSrc}/index.ts`,
+      // O subpath vem ANTES do alias genérico: `loopscale-skills` casaria
+      // `loopscale-skills/validators` e o resolveria como diretório dentro de index.ts.
+      'loopscale-skills/validators': `${coreSrc}/infrastructure/validators.ts`,
+      'loopscale-skills/contract': `${coreSrc}/contract/index.ts`,
+      'loopscale-skills/db': `${coreSrc}/infrastructure/db/schema.ts`,
+      'loopscale-skills': `${coreSrc}/index.ts`,
     },
   },
   test: {

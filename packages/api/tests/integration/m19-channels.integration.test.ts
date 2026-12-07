@@ -1,4 +1,4 @@
-import { formatVersion, parseVersion, resolveRange } from 'loopskills';
+import { formatVersion, parseVersion, resolveRange } from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';

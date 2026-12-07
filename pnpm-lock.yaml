@@ -75,7 +75,7 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.23
-      loopskills:
+      loopscale-skills:
         specifier: workspace:*
         version: link:../core
       pg:
@@ -115,7 +115,7 @@ importers:
 
   packages/cli:
     dependencies:
-      loopskills:
+      loopscale-skills:
         specifier: workspace:*
         version: link:../core
       yauzl:
@@ -199,13 +199,13 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
-      loopskills:
+      loopscale-skills:
         specifier: workspace:*
         version: link:../core
 
   packages/sdk:
     dependencies:
-      loopskills:
+      loopscale-skills:
         specifier: workspace:*
         version: link:../core
     devDependencies:

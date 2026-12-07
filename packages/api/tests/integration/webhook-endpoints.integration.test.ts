@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { DEFAULT_WORKSPACE_ID } from 'loopskills';
+import { DEFAULT_WORKSPACE_ID } from 'loopscale-skills';
 import { Hono } from 'hono';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 

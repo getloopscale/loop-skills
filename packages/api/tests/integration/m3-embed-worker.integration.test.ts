@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { createStubEmbedder, EMBEDDING_DIM, type EmbeddingProvider, DEFAULT_WORKSPACE_ID }  from 'loopskills';
+import { createStubEmbedder, EMBEDDING_DIM, type EmbeddingProvider, DEFAULT_WORKSPACE_ID }  from 'loopscale-skills';
 import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';

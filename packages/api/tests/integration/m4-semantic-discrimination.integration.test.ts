@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { createStubEmbedder, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopskills';
+import { createStubEmbedder, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopscale-skills';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { type EvalCase, type EvalDataset, runRecallEval, seedDataset } from '../../eval/run-recall.js';

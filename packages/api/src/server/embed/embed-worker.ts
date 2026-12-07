@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopskills';
+import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';

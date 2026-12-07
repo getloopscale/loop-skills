@@ -1,4 +1,4 @@
-import { createYauzlPayloadValidator } from 'loopskills/validators';
+import { createYauzlPayloadValidator } from 'loopscale-skills/validators';
 import { describe, expect, it } from 'vitest';
 import yazl from 'yazl';
 

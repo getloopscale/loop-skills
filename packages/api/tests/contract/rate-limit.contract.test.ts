@@ -1,4 +1,4 @@
-import { type Principal } from 'loopskills';
+import { type Principal } from 'loopscale-skills';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 

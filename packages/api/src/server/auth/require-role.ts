@@ -1,4 +1,4 @@
-import { roleSatisfies, type WorkspaceRole } from 'loopskills';
+import { roleSatisfies, type WorkspaceRole } from 'loopscale-skills';
 import { type Context, type MiddlewareHandler, type Next } from 'hono';
 
 import { type AppEnv } from '../principal-context.js';

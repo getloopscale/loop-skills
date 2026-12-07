@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { createId } from '@paralleldrive/cuid2';
-import { bundleItems, bundles, distributionTokens } from 'loopskills/db';
+import { bundleItems, bundles, distributionTokens } from 'loopscale-skills/db';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
