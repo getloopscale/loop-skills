@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07
+
 ### Changed
 
 - The npm packages are named `loopscale-skills`, `loopscale-skills-sdk`, `loopscale-skills-cli` and `loopscale-skills-mcp`. npm refuses `loopskills` as too close to an unrelated package, `loop-skills`, so none of the four had been published under the old names. Imports become `loopscale-skills` and `loopscale-skills/<subpath>`; the commands stay `loopskills` and `loopskills-mcp`. (#188)
