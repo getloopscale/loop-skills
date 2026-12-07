@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-07
+
 ### Fixed
 
 - The `loopskills` binary runs when it is installed from a package. npm and pnpm install it as a symlink, and the check that it was invoked as a script compared the link with the resolved file, so every command did nothing and exited 0. (#203)
