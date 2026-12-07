@@ -114,12 +114,53 @@ export function createWebhookReconciler(deps: WebhookReconcilerDeps): WebhookRec
   };
 }
 
-/** Start the reconciler on an interval; returns a stop function (clears the timer). */
-export function startWebhookReconciler(reconciler: WebhookReconciler, intervalMs: number, logger: Logger): () => void {
+/** At the 30 s interval of the server, one summary line every ten minutes. */
+const DEFAULT_HEARTBEAT_EVERY_SWEEPS = 20;
+
+export interface StartWebhookReconcilerOptions {
+  /** How many settled sweeps go into one heartbeat line. */
+  readonly heartbeatEverySweeps?: number;
+}
+
+/**
+ * Start the reconciler on an interval; returns a stop function (clears the timer).
+ *
+ * An idle sweep logs nothing, so the running reconciler writes one heartbeat line per batch of
+ * settled sweeps, with how many completed, failed and re-drove deliveries. A log with no recent
+ * heartbeat means the reconciler stopped or its sweeps hang (getloopscale/loop-skills#180).
+ */
+export function startWebhookReconciler(
+  reconciler: WebhookReconciler,
+  intervalMs: number,
+  logger: Logger,
+  options: StartWebhookReconcilerOptions = {},
+): () => void {
+  const heartbeatEvery = options.heartbeatEverySweeps ?? DEFAULT_HEARTBEAT_EVERY_SWEEPS;
+  let completed = 0;
+  let failed = 0;
+  let redriven = 0;
+
+  const settled = (): void => {
+    if (completed + failed < heartbeatEvery) return;
+    logger.info({ sweeps_completed: completed, sweeps_failed: failed, redriven }, 'webhook reconciler heartbeat');
+    completed = 0;
+    failed = 0;
+    redriven = 0;
+  };
+
   const timer = setInterval(() => {
-    reconciler.runOnce().catch((err: unknown) => {
-      logger.error({ err: err instanceof Error ? err.message : String(err) }, 'webhook reconciler sweep failed');
-    });
+    reconciler.runOnce().then(
+      (count) => {
+        completed += 1;
+        redriven += count;
+        settled();
+      },
+      (err: unknown) => {
+        failed += 1;
+        logger.error({ err: err instanceof Error ? err.message : String(err) }, 'webhook reconciler sweep failed');
+        settled();
+      },
+    );
   }, intervalMs);
   timer.unref?.();
   return () => {
