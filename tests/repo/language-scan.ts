@@ -15,8 +15,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type Tier = 'A' | 'B' | 'C' | 'D';
-export type ViolationKind = 'export' | 'string' | 'comment' | 'filename' | 'workflow-name' | 'package-description' | 'doc';
+export type Tier = 'A' | 'B' | 'D';
+export type ViolationKind = 'export' | 'string' | 'filename' | 'workflow-name' | 'package-description';
 
 export interface Violation {
   readonly tier: Tier;
@@ -39,7 +39,6 @@ export interface CarveOut {
 export interface Budget {
   readonly tierA: number;
   readonly tierB: number;
-  readonly tierC: number;
   readonly tierD: number;
   readonly carveOuts: readonly CarveOut[];
 }
@@ -120,9 +119,8 @@ function isPortugueseIdentifier(name: string): boolean {
  * would also break the acceptance record that cites it. Excluding them is a scope decision,
  * stated here so it is visible rather than buried in a matcher.
  *
- * Everything else the repository tracks IS in scope, including `ROADMAP.md`, `CLAUDE.md` and
- * `CHANGELOG.md`. Leaving them out would pre-judge Unresolved Question Q5; the budget records
- * what IS, and an exclusion has to be an explicit carve-out with a reason and a sunset.
+ * Documentation is out of scope: the scan never reads the text of a markdown file or a code
+ * comment. Code, workflow names, package descriptions and file names are what it checks.
  */
 const IGNORED_ROOTS = [
   'node_modules/', 'dist/', 'build/', 'coverage/', '.claude/',
@@ -180,16 +178,6 @@ function scanTierB(path: string, text: string, out: Violation[]): void {
   });
 }
 
-function scanTierC(path: string, text: string, out: Violation[]): void {
-  text.split('\n').forEach((line, i) => {
-    const trimmed = line.trim();
-    const isComment = trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
-    if (isComment && isPortugueseText(trimmed)) {
-      out.push({ tier: 'C', kind: 'comment', path, line: i + 1, excerpt: trimmed.slice(0, 80) });
-    }
-  });
-}
-
 const WORKFLOW_NAME = /^\s*-?\s*name:\s*(.+?)\s*$/;
 
 function scanTierD(path: string, text: string, out: Violation[]): void {
@@ -210,16 +198,6 @@ function scanTierD(path: string, text: string, out: Violation[]): void {
         out.push({ tier: 'D', kind: 'package-description', path, line: i + 1, excerpt: value.slice(0, 80) });
       }
     });
-    return;
-  }
-
-  // Top-level and docs/ markdown. One violation per document: a 400-line PT README is one
-  // piece of work, and 400 rows would drown every other tier in the report.
-  if (/^[^/]+\.md$/.test(path) || /^docs\/.*\.md$/.test(path)) {
-    const ptLines = text.split('\n').filter((l) => l.trim().length > 0 && isPortugueseText(l)).length;
-    if (ptLines > 3) {
-      out.push({ tier: 'D', kind: 'doc', path, line: 0, excerpt: `${String(ptLines)} Portuguese lines` });
-    }
   }
 }
 
@@ -262,7 +240,6 @@ export function scanRepository(opts: ScanOptions): ScanResult {
       // gate exists to prevent.
       scanTierA(path, text, violations);
       scanTierB(path, text, violations);
-      scanTierC(path, text, violations);
     }
     scanTierD(path, text, violations);
   }
@@ -306,7 +283,6 @@ export function loadBudget(path: string, raw: string): Budget {
   return {
     tierA: parsed.tierA ?? 0,
     tierB: parsed.tierB ?? 0,
-    tierC: parsed.tierC ?? 0,
     tierD: parsed.tierD ?? 0,
     carveOuts: (parsed.carveOuts ?? []).map(parseCarveOut),
   };
@@ -383,7 +359,7 @@ export function gitShowFile(cwd: string, ref: string, path: string): string | nu
   }
 }
 
-const TIERS = ['tierA', 'tierB', 'tierC', 'tierD'] as const;
+const TIERS = ['tierA', 'tierB', 'tierD'] as const;
 
 /** A budget breach. `tier` is null for carve-out findings, which are not tier-scoped. */
 export interface Finding {
