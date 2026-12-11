@@ -13,7 +13,7 @@ import { createEmbeddingsStore } from '../../src/server/store/embeddings-store.j
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
@@ -73,8 +73,8 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
     const embeddingsStore = createEmbeddingsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const embedEnqueuer = createEmbedEnqueuer({ queue: boss, embeddingsStoreFor: () => embeddingsStore, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), embedEnqueuer);
-    await registerWorker({ queue: boss, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
-    await registerEmbedWorker({ queue: boss, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: proxyEmbedder, logger: createNoopLogger() }), logger: createNoopLogger() });
+    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    await registerEmbedWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: proxyEmbedder, logger: createNoopLogger() }), logger: createNoopLogger() });
   });
   beforeEach(async () => {
     await truncateAll();

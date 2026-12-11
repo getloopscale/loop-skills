@@ -22,7 +22,7 @@ import { verifyWebhookSignature } from '../../src/server/webhooks/webhook-signin
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
@@ -127,9 +127,10 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), enqueuer);
-    await registerWorker({ queue: boss, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
+      pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,
       deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor: () => endpointsStore, sender, logger: createNoopLogger() }),
       dlqHandler: createWebhookDlqHandler({ endpointsStoreFor: () => endpointsStore, logger: createNoopLogger() }),
     });
