@@ -27,7 +27,6 @@ const budget = {
     'Regenerate with: npx tsx tests/repo/regenerate-budget.mts',
   tierA: countByTier(scan.violations, 'A'),
   tierB: countByTier(scan.violations, 'B'),
-  tierC: countByTier(scan.violations, 'C'),
   tierD: countByTier(scan.violations, 'D'),
   carveOuts: previous.carveOuts ?? [],
 };
@@ -35,6 +34,6 @@ const budget = {
 writeFileSync(PATH, `${JSON.stringify(budget, null, 2)}\n`);
 process.stdout.write(
   `${PATH} updated: A=${String(budget.tierA)} B=${String(budget.tierB)} ` +
-    `C=${String(budget.tierC)} D=${String(budget.tierD)} ` +
+    `D=${String(budget.tierD)} ` +
     `carveOuts=${String(budget.carveOuts.length)} skipped=${String(scan.skipped.length)}\n`,
 );
