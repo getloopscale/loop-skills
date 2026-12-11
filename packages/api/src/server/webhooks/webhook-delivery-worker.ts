@@ -125,13 +125,20 @@ export interface RegisterWebhookWorkerDeps {
   readonly queue: PgBoss;
   readonly deliveryHandler: WebhookDeliveryHandler;
   readonly dlqHandler: WebhookDeliveryHandler;
+  /**
+   * How often an idle consumer polls for new jobs, in seconds. Defaults to the production
+   * cadence; integration tests pass pg-boss's floor (0.5) so each queue hop waits less.
+   */
+  readonly pollingIntervalSeconds?: number;
 }
 
 /** Register the webhook-delivery consumer + its dead-letter consumer. */
 export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Promise<void> {
+  const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
+  const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
   await deps.queue.work<WebhookDeliveryJobData>(
     JOB_NAMES.WEBHOOK_DELIVERY,
-    { pollingIntervalSeconds: 1, includeMetadata: true },
+    { pollingIntervalSeconds, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
         await deps.deliveryHandler(job.data);
@@ -140,7 +147,7 @@ export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Pr
   );
   await deps.queue.work<WebhookDeliveryJobData>(
     WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
-    { pollingIntervalSeconds: 2 },
+    { pollingIntervalSeconds: deadLetterPollingIntervalSeconds },
     async (jobs) => {
       for (const job of jobs) {
         await deps.dlqHandler(job.data);

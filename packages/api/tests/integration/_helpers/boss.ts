@@ -38,3 +38,10 @@ export async function startBoss(options: StartBossOptions = {}): Promise<PgBoss>
   await boss.createQueue(EMBED_SKILL_DLQ_QUEUE_NAME);
   return boss;
 }
+
+/**
+ * Poll interval for the consumers a test registers: pg-boss's floor (500 ms). Production polls
+ * every 1 s (2 s for dead letters), and a test that waits on a job pays up to one interval per
+ * queue hop, so the production cadence made these files wait on the clock rather than on work.
+ */
+export const TEST_POLLING_INTERVAL_SECONDS = 0.5;

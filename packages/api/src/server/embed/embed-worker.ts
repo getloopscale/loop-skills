@@ -98,6 +98,11 @@ export interface RegisterEmbedWorkerDeps {
   readonly queue: PgBoss;
   readonly handler: EmbedSkillHandler;
   readonly logger: Logger;
+  /**
+   * How often an idle consumer polls for new jobs, in seconds. Defaults to the production
+   * cadence; integration tests pass pg-boss's floor (0.5) so each queue hop waits less.
+   */
+  readonly pollingIntervalSeconds?: number;
 }
 
 /**
@@ -106,9 +111,11 @@ export interface RegisterEmbedWorkerDeps {
  * the skill is recoverable via re-PATCH, but the failure must not be silent.
  */
 export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<void> {
+  const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
+  const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
   await deps.queue.work<EmbedSkillJobData>(
     JOB_NAMES.EMBED_SKILL,
-    { pollingIntervalSeconds: 1 },
+    { pollingIntervalSeconds },
     async (jobs) => {
       for (const job of jobs) {
         await deps.handler(job.data);
@@ -117,7 +124,7 @@ export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promis
   );
   await deps.queue.work<EmbedSkillJobData>(
     EMBED_SKILL_DLQ_QUEUE_NAME,
-    { pollingIntervalSeconds: 2 },
+    { pollingIntervalSeconds: deadLetterPollingIntervalSeconds },
     (jobs) => {
       for (const job of jobs) {
         deps.logger.error({ skill_id: job.data.skill_id }, 'embed_skill dead-lettered (retries exhausted) — skill has no embedding');
