@@ -32,8 +32,11 @@ on:
   # pipeline must not be triggered by a commit on workspace") — that one stands
   # and the push trigger stays out. Only the PR trigger comes back, because it is
   # the event this repository's protection assumes.
+  #
+  # develop tier since 2026-12-11: a pull request into develop runs only the PR tier (pr.yml), and
+  # publish.yml runs this suite on the push to develop. A pull request into main still runs it.
   pull_request:
-    branches: [develop, main]
+    branches: [main]
   # SEM `paths-ignore` no PR, e isto é deliberado.
   #
   # Este job é um check EXIGIDO pela proteção de branch (desde 2026-08-01). `paths-ignore`

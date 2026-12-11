@@ -34,8 +34,12 @@ on:
   # pipeline must not be triggered by a commit on workspace") — that one stands
   # and the push trigger stays out. Only the PR trigger comes back, because it is
   # the event this repository's protection assumes.
+  #
+  # Since 2026-12-11 a pull request into develop or workspace runs this file through pr.yml, whose
+  # `PR gate` job is the single check to require there. The direct trigger stays for a pull
+  # request into main.
   pull_request:
-    branches: [develop, main]
+    branches: [main]
   # SEM `paths-ignore` no PR, e isto é deliberado.
   #
   # Este job é um check EXIGIDO pela proteção de branch (desde 2026-08-01). `paths-ignore`
