@@ -36,6 +36,11 @@ export interface BundlesStore {
   get(bundleId: string): Promise<Bundle | null>;
   list(): Promise<Bundle[]>;
   setItems(bundleId: string, items: readonly { skillId: string; channel: string }[]): Promise<void>;
+  /**
+   * Removes the bundle with its items and its distribution tokens. Returns false when the
+   * workspace has no such bundle.
+   */
+  delete(bundleId: string): Promise<boolean>;
   mintToken(bundleId: string, opts: { ttlMs: number; label?: string; quotaPerWindow?: number }): Promise<MintedToken>;
   /**
    * Os tokens de um bundle, SEM o valor e SEM o hash (M35).
@@ -142,6 +147,22 @@ export function createBundlesStore(db: Db, workspaceId: string): BundlesStore {
         await tx
           .insert(bundleItems)
           .values(items.map((i) => ({ workspaceId, bundleId, skillId: i.skillId, channel: i.channel })));
+      });
+    },
+
+    async delete(bundleId) {
+      // One transaction: a token that outlived its bundle would keep resolving, and a bundle
+      // row that outlived its tokens would stay listed with nothing behind it.
+      return db.transaction(async (tx) => {
+        const removed = await tx.delete(bundles).where(scope(bundleId)).returning({ bundleId: bundles.bundleId });
+        if (removed.length === 0) return false;
+        await tx
+          .delete(bundleItems)
+          .where(and(eq(bundleItems.workspaceId, workspaceId), eq(bundleItems.bundleId, bundleId)));
+        await tx
+          .delete(distributionTokens)
+          .where(and(eq(distributionTokens.workspaceId, workspaceId), eq(distributionTokens.bundleId, bundleId)));
+        return true;
       });
     },
 
