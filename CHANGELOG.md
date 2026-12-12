@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `DELETE /v1/bundles/{bundleId}` deletes a bundle under `skills:publish`, with its items and its distribution tokens, and answers 204. A token of the deleted bundle stops resolving. A second call, or a call for another workspace's bundle, answers 404. Until now no route deleted a bundle, so every bundle stayed listed in `GET /v1/bundles`. (#215)
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
