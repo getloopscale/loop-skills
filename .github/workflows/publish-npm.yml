@@ -52,10 +52,11 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       # Trusted publishing (#93): npm exchanges this job's OIDC token for a short-lived
-      # publish credential, so the repository keeps no long-lived npm token. npm 11.5.1 is
-      # the first release that does the exchange; Node 22 ships npm 10.
-      - name: install an npm that supports trusted publishing
-        run: npm install --global npm@11.6.2
+      # credential, so the repository keeps no long-lived npm token. The trusted publisher on
+      # the four packages allows only `npm stage publish`, which needs npm 11.15 or later;
+      # Node 22 ships npm 10.
+      - name: install an npm that supports staged publishing
+        run: npm install --global npm@11.21.3
 
       - run: pnpm install --frozen-lockfile
 
@@ -77,10 +78,11 @@ jobs:
       - name: API surface gate — published names and fields
         run: pnpm run test:repo
 
-      # `pnpm pack` turns the `workspace:*` ranges into the real versions; `npm publish` then
-      # uploads the tarball through trusted publishing. The core package goes first because
-      # the other three depend on it.
-      - name: publish the four packages
+      # `pnpm pack` turns the `workspace:*` ranges into the real versions; `npm stage publish`
+      # then uploads each tarball through trusted publishing. Nothing becomes installable
+      # until a maintainer approves the stage with `npm stage approve` and a security key.
+      # The core package goes first because the other three depend on it.
+      - name: stage the four packages
         run: |
           for dir in core cli mcp sdk; do
             out="$RUNNER_TEMP/pack-$dir"
@@ -88,26 +90,13 @@ jobs:
             (cd "packages/$dir" && pnpm pack --pack-destination "$out")
             tarball=$(find "$out" -name '*.tgz' -print -quit)
             [ -n "$tarball" ] || { echo "::error::pnpm pack produced no tarball for $dir"; exit 1; }
-            npm publish "$tarball" --access public --provenance
+            npm stage publish "$tarball" --access public --provenance
           done
-
-      - name: prova que `npx` funciona a partir do registry
-        # Sem esta verificação, "publicado" significaria apenas "o comando saiu 0" — e um
-        # pacote com `files` errado publica com sucesso e não executa.
-        run: |
-          sleep 30   # propagação do registry
-          npx --yes loopscale-skills-cli@latest --help
-
-      - name: prova que os tipos chegam ao consumidor
-        # O portão de artefato acima olha o tarball ANTES do publish. Este olha o que o
-        # registry de fato serve — e é o defeito do #115 medido do lado de fora: o pacote
-        # instalava e importava em JavaScript, e só quebrava no `tsc` de quem consome.
-        run: |
-          for pkg in loopscale-skills loopscale-skills-mcp loopscale-skills-sdk; do
-            # `npm pack --silent` imprime o nome do tarball que baixou — sem depender de `ls`.
-            tarball=$(npm pack "$pkg@latest" --silent)
-            count=$(tar tzf "$tarball" | grep -c '\.d\.ts$' || true)
-            echo "$pkg -> $count arquivos .d.ts"
-            [ "$count" -gt 0 ] || { echo "::error::$pkg publicado sem tipos"; exit 1; }
-            rm -f "$tarball"
-          done
+          {
+            echo "## Release staged on npm"
+            echo
+            echo "Approve each package before it can be installed:"
+            echo
+            echo '    npm stage list <package>'
+            echo '    npm stage approve <stage-id>'
+          } >> "$GITHUB_STEP_SUMMARY"
