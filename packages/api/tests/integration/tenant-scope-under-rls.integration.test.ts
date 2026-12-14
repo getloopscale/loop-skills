@@ -7,7 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
@@ -56,7 +56,7 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
 
     boss = await startBoss();
     const handlers = buildWorkerHandlers(pool, createNoopLogger());
-    await registerWorker({ queue: boss, ...handlers });
+    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
     app = createApp({
       pool,
       queue: boss,

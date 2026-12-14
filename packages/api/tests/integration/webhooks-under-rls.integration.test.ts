@@ -9,7 +9,7 @@ import { registerWebhookWorker } from '../../src/server/webhooks/webhook-deliver
 import { buildWebhookPipeline, buildWorkerHandlers, type WebhookPipeline } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
@@ -74,8 +74,8 @@ describeIntegration('webhooks of a non-default workspace under row-level securit
     sender = new RecordingSender();
     webhooks = buildWebhookPipeline({ pool, queue: boss, sender, logger: createNoopLogger() });
     const handlers = buildWorkerHandlers(pool, createNoopLogger(), webhooks.onTerminal);
-    await registerWorker({ queue: boss, ...handlers });
-    await registerWebhookWorker({ queue: boss, deliveryHandler: webhooks.deliveryHandler, dlqHandler: webhooks.dlqHandler });
+    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
+    await registerWebhookWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, deliveryHandler: webhooks.deliveryHandler, dlqHandler: webhooks.dlqHandler });
     app = createApp({
       pool,
       queue: boss,

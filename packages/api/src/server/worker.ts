@@ -224,6 +224,11 @@ export interface RegisterWorkerDeps {
   readonly createHandler: (data: CreateSkillJobData, retryCount: number) => Promise<void>;
   readonly updateHandler: (data: UpdateSkillJobData, retryCount: number) => Promise<void>;
   readonly deleteHandler: (data: DeleteSkillJobData, retryCount: number) => Promise<void>;
+  /**
+   * How often an idle consumer polls for new jobs, in seconds. Defaults to the production
+   * cadence; integration tests pass pg-boss's floor (0.5) so each queue hop waits less.
+   */
+  readonly pollingIntervalSeconds?: number;
 }
 
 function retryCountOf(job: { retryCount?: number }): number {
@@ -232,9 +237,10 @@ function retryCountOf(job: { retryCount?: number }): number {
 
 /** Register the create/update/delete consumers (pg-boss v10 batch arrays). */
 export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
+  const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   await deps.queue.work<CreateSkillJobData>(
     JOB_NAMES.CREATE_SKILL,
-    { pollingIntervalSeconds: 1, includeMetadata: true },
+    { pollingIntervalSeconds, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
         await deps.createHandler(job.data, retryCountOf(job));
@@ -243,7 +249,7 @@ export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
   );
   await deps.queue.work<UpdateSkillJobData>(
     JOB_NAMES.UPDATE_SKILL,
-    { pollingIntervalSeconds: 1, includeMetadata: true },
+    { pollingIntervalSeconds, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
         await deps.updateHandler(job.data, retryCountOf(job));
@@ -252,7 +258,7 @@ export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
   );
   await deps.queue.work<DeleteSkillJobData>(
     JOB_NAMES.DELETE_SKILL,
-    { pollingIntervalSeconds: 1, includeMetadata: true },
+    { pollingIntervalSeconds, includeMetadata: true },
     async (jobs) => {
       for (const job of jobs) {
         await deps.deleteHandler(job.data, retryCountOf(job));

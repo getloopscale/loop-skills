@@ -134,6 +134,15 @@ export function registerPublishingRoutes(app: Hono<AppEnv>, deps: PublishingRout
   });
 
   /**
+   * Deletes a bundle with its items and its distribution tokens, so a token of a deleted bundle
+   * stops resolving. Another workspace's bundle answers 404, as the other bundle routes do.
+   */
+  app.delete('/v1/bundles/:bundleId', publica, async (c) => {
+    const deleted = await deps.bundlesStoreFor(workspaceOf(c)).delete(c.req.param('bundleId'));
+    return deleted ? c.body(null, 204) : c.json({ error: 'not_found' }, 404);
+  });
+
+  /**
    * Define o conteúdo do bundle. Substitui a lista inteira, não faz merge: um bundle é o
    * recorte que o publisher entrega, e "adicionar" sem poder remover produziria pacotes que
    * só crescem — e um item esquecido lá dentro é acesso que ninguém pretendeu conceder.

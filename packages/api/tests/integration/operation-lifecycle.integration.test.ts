@@ -12,7 +12,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { createCreateSkillHandler, registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
@@ -37,7 +37,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
   beforeAll(async () => {
     boss = await startBoss();
     const h = buildWorkerHandlers(getPool(), createNoopLogger());
-    await registerWorker({ queue: boss, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
   });
   beforeEach(truncateAll);
   afterAll(async () => {

@@ -8,7 +8,7 @@ import { type AppEnv } from '../../src/server/principal-context.js';
 import { buildWorkerHandlers } from '../../src/server/wiring.js';
 import { registerWorker } from '../../src/server/worker.js';
 
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
@@ -52,6 +52,7 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
     const handlers = buildWorkerHandlers(getPool(), createNoopLogger());
     await registerWorker({
       queue: boss,
+      pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,
       createHandler: handlers.createHandler,
       updateHandler: handlers.updateHandler,
       deleteHandler: handlers.deleteHandler,

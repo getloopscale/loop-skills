@@ -20,8 +20,12 @@ on:
   # pipeline must not be triggered by a commit on workspace") — that one stands
   # and the push trigger stays out. Only the PR trigger comes back, because it is
   # the event this repository's protection assumes.
+  #
+  # develop tier since 2026-12-11: runs on the push to develop and on a pull request into main. A
+  # pull request into develop runs the gitleaks scan in pr.yml, whose `PR gate` job is the single
+  # check to require there.
   pull_request:
-    branches: [develop, main]
+    branches: [main]
   push:
     branches: [develop]
 

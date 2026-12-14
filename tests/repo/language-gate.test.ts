@@ -37,7 +37,6 @@ const BUDGET_PATH = 'tests/repo/language-budget.json';
 const budget = (over: Partial<Budget> = {}): Budget => ({
   tierA: 0,
   tierB: 0,
-  tierC: 0,
   tierD: 0,
   carveOuts: [],
   ...over,
@@ -272,7 +271,6 @@ describe('language budget (real repository)', () => {
     const current: Budget = {
       tierA: countByTier(scan.violations, 'A'),
       tierB: countByTier(scan.violations, 'B'),
-      tierC: countByTier(scan.violations, 'C'),
       tierD: countByTier(scan.violations, 'D'),
       carveOuts: [],
     };
