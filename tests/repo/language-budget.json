@@ -2,6 +2,6 @@
   "_note": "Language-gate ratchet — every count may SHRINK, never grow. Regenerate with: npx tsx tests/repo/regenerate-budget.mts",
   "tierA": 0,
   "tierB": 0,
-  "tierD": 4,
+  "tierD": 2,
   "carveOuts": []
 }
