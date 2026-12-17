@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- The image takes Debian's fix for CVE-2026-150246 in `login` and `passwd`: every publish run now upgrades the Debian packages again instead of reusing the upgrade layer from the build cache, and the `node:22-slim` base is pinned by digest (#225).
+
 ## [0.19.0] - 2026-12-14
 
 ### Added
