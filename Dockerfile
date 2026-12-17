@@ -7,7 +7,7 @@
 # worker morto chegar ao host de dev com a esteira verde.
 
 # ── build ────────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
 WORKDIR /app
 
 # O pnpm pede confirmação interativa antes de purgar `node_modules` e aborta sem TTY
@@ -42,7 +42,7 @@ RUN pnpm run build
 # 44 dos 47 achados vinham daí. Instalar produção numa árvore que NUNCA teve devDependencies
 # elimina a classe inteira, em vez de remediar CVE por CVE. Mesmo desenho do estágio
 # `production-deps` do loopmem.
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS production-deps
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS production-deps
 WORKDIR /app
 ENV CI=true
 
@@ -60,7 +60,7 @@ RUN corepack enable && corepack prepare --activate
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # ── runtime ──────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
