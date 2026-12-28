@@ -71,7 +71,9 @@ export function rrfFuse(
       // 1-based na saída; o laço segue 0-based porque a fórmula depende disso (o 1º colocado
       // tem de valer 1/RRF_K).
       const attribution: MatchedLeg = { leg, rank: rank + 1 };
-      const existing = fused.get(skill.skill_id);
+      // Two publishers can use the same id, and their skills are different ones.
+      const key = `${skill.publisher ?? ''} ${skill.skill_id}`;
+      const existing = fused.get(key);
       if (existing !== undefined) {
         existing.score += term;
         existing.matched.push(attribution);
@@ -95,7 +97,7 @@ export function rrfFuse(
             : {}),
         };
       } else {
-        fused.set(skill.skill_id, {
+        fused.set(key, {
           skill: { ...skill },
           score: term,
           matched: [attribution],
@@ -106,7 +108,8 @@ export function rrfFuse(
   accumulate(vectorResults, 'vector');
   accumulate(keywordResults, 'keyword');
   return Array.from(fused.values())
-    .sort((a, b) => b.score - a.score || a.skill.skill_id.localeCompare(b.skill.skill_id))
+    .sort((a, b) => b.score - a.score || a.skill.skill_id.localeCompare(b.skill.skill_id)
+      || (a.skill.publisher ?? '').localeCompare(b.skill.publisher ?? ''))
     .slice(0, topK)
     .map(({ skill, score, matched }) => ({ ...skill, score, matched }));
 }

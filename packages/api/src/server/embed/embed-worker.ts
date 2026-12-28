@@ -1,7 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
 import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider, withWorkspaceScope } from 'loopscale-skills';
+import { embeddingBacklog } from 'loopscale-skills/db';
 import type PgBoss from 'pg-boss';
 
+import { type Db } from '../db.js';
 import { type Logger } from '../logger.js';
 import {
   type EmbedSkillJobData,
@@ -111,6 +113,8 @@ const EMBED_BATCH_SIZE = 20;
 export interface RegisterEmbedWorkerDeps {
   readonly queue: PgBoss;
   readonly handler: EmbedSkillHandler;
+  /** Raw pool, for `embedding_backlog`, which sits outside row-level security. */
+  readonly db: Db;
   readonly logger: Logger;
   /**
    * How often an idle consumer polls for new jobs, in seconds. Defaults to the production
@@ -120,14 +124,14 @@ export interface RegisterEmbedWorkerDeps {
 }
 
 /**
- * Register the embed_skill consumer + its dead-letter consumer. The DLQ handler
- * makes a permanently-failing embed OBSERVABLE (e.g. a mis-dimensioned provider):
- * the skill is recoverable via re-PATCH, but the failure must not be silent.
+ * Registers the embed_skill consumer and its dead-letter consumer. A skill whose embedding ran
+ * out of retries goes back to `embedding_backlog`, so it gets its vector once the provider
+ * recovers from an outage longer than the retries.
  */
-export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<void> {
+export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<() => Promise<void>> {
   const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
-  await workBatches<EmbedSkillJobData>(
+  const stop = workBatches<EmbedSkillJobData>(
     deps.queue,
     JOB_NAMES.EMBED_SKILL,
     { pollingIntervalSeconds, batchSize: EMBED_BATCH_SIZE },
@@ -136,11 +140,15 @@ export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promis
   await deps.queue.work<EmbedSkillJobData>(
     EMBED_SKILL_DLQ_QUEUE_NAME,
     { pollingIntervalSeconds: deadLetterPollingIntervalSeconds },
-    (jobs) => {
-      for (const job of jobs) {
-        deps.logger.error({ skill_id: job.data.skill_id }, 'embed_skill dead-lettered (retries exhausted) — skill has no embedding');
+    async (jobs) => {
+      for (const { data } of jobs) {
+        deps.logger.error({ skill_id: data.skill_id }, 'skill not embedded after every retry, it is tried again later');
+        await deps.db
+          .insert(embeddingBacklog)
+          .values({ revisionId: data.revision_id, workspaceId: data.workspaceId ?? DEFAULT_WORKSPACE_ID, skillId: data.skill_id })
+          .onConflictDoNothing();
       }
-      return Promise.resolve();
     },
   );
+  return stop;
 }

@@ -52,6 +52,22 @@ describe('withWorkspace', () => {
     expect(chamadas[0]?.url).not.toMatch(/workspace|tenant/i);
   });
 
+  it('the provider loads a public skill from the publisher the search found', async () => {
+    const asked: string[] = [];
+    const client = withWorkspace({
+      baseUrl: 'https://r.test',
+      fetch: ((url: string) => {
+        asked.push(url);
+        return Promise.resolve(Response.json(url.includes(':retrieve')
+          ? { results: [{ skill_id: 'guide', name: 'guide', description: 'd', origin: 'public', publisher: 'pub_1' }] }
+          : { skill_id: 'guide', instructions: '# Steps', execution: 'remote', origin: 'public', publisher: 'pub_1' }));
+      }) as typeof globalThis.fetch,
+    });
+    const [skill] = await createRemoteSkillsManager({ client, loadInstructions: true }).resolve('guide');
+    expect(skill?.instructions).toBe('# Steps');
+    expect(asked[1]).toBe('https://r.test/v1/skills/guide/instructions?publisher=pub_1');
+  });
+
   it('404 vira `null`/lista vazia, não exceção', async () => {
     const c = withWorkspace({ baseUrl: 'https://r.test', fetch: okFetch({}, 404) });
     expect(await c.get('sk_x')).toBeNull();

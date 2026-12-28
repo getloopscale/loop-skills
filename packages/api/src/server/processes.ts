@@ -27,6 +27,7 @@ import { composeTerminalHooks, registerWorker } from './worker.js';
 const RECONCILER_INTERVAL_MS = 30_000;
 const COUNTER_PURGE_INTERVAL_MS = 60_000;
 const ARCHIVE_UPKEEP_INTERVAL_MS = 60_000;
+const EMBED_BACKLOG_INTERVAL_MS = 3_600_000;
 
 /**
  * What one process of the service runs:
@@ -86,7 +87,7 @@ export function buildWorkerHealth(deps: ProcessDeps): Hono<AppEnv> {
   return app;
 }
 
-/** Registers every queue consumer and periodic task. Returns the step that stops the tasks. */
+/** Registers every queue consumer and periodic task. Returns the step that stops them. */
 export async function startWorkers(deps: ProcessDeps): Promise<Drainable> {
   const { pool, queue, logger } = deps;
   // The repositories get the workspace-scoped view. The raw pool serves only the tables that
@@ -107,28 +108,20 @@ export async function startWorkers(deps: ProcessDeps): Promise<Drainable> {
   const webhooks = buildWebhookPipeline({ pool, queue, sender: createHttpWebhookSender(), logger });
   const embedEnqueuer = createEmbedEnqueuer({ queue, embeddingsStoreFor, logger });
   const archives = deps.archiveStorage === undefined ? undefined : createSkillArchives(rawDb, deps.archiveStorage);
-  await registerWorker({
+  const stopOperations = registerWorker({
     queue,
     ...buildWorkerHandlers(pool, logger, composeTerminalHooks(webhooks.onTerminal, embedEnqueuer), archives),
   });
-  await registerEmbedWorker({
+  const stopEmbeds = await registerEmbedWorker({
     queue,
     handler: createEmbedSkillHandler({ embeddingsStoreFor, embedder, logger }),
+    db: rawDb,
     logger,
   });
-  await registerWebhookWorker({
+  const stopDeliveries = await registerWebhookWorker({
     queue,
     deliveryHandler: webhooks.deliveryHandler,
     dlqHandler: webhooks.dlqHandler,
-  });
-
-  // Revisions that lost their vector to #229. In the background: a long backlog must not
-  // delay the boot, and a failure here leaves the rows for the next start.
-  void drainEmbeddingBacklog({ db: rawDb, queue, logger }).catch((err: unknown) => {
-    logger.error(
-      { error: err instanceof Error ? err.message : String(err) },
-      'embedding backlog not enqueued — it is retried at the next start',
-    );
   });
 
   const stopReconciler = startWebhookReconciler(webhooks.reconciler, RECONCILER_INTERVAL_MS, logger);
@@ -142,20 +135,36 @@ export async function startWorkers(deps: ProcessDeps): Promise<Drainable> {
       }
     }, intervalMs);
 
+  const embedBacklog = async (): Promise<void> => {
+    try {
+      await drainEmbeddingBacklog({ db: rawDb, queue, logger });
+    } catch (err) {
+      logger.error({ error: err instanceof Error ? err.message : String(err) }, 'embedding backlog not enqueued');
+    }
+  };
+  // Not awaited: a long backlog must not delay the boot.
+  void embedBacklog();
+
+  const shutdown = new AbortController();
   const stops = [
+    stopOperations,
+    stopEmbeds,
+    stopDeliveries,
     stopReconciler,
     repeat('expired request counters not purged', COUNTER_PURGE_INTERVAL_MS, () => purgeExpiredCounters(rawDb)),
+    repeatAfterSettled(embedBacklog, EMBED_BACKLOG_INTERVAL_MS),
   ];
   if (archives !== undefined) {
     stops.push(
       repeat('unused archives not deleted', ARCHIVE_UPKEEP_INTERVAL_MS, () => archives.sweep()),
       repeat('archives not copied to the storage', ARCHIVE_UPKEEP_INTERVAL_MS, async () => {
-        const copied = await copyArchivesToStorage({ db: rawDb, scopedDb, archives, logger });
+        const copied = await copyArchivesToStorage({ db: rawDb, scopedDb, archives, logger, signal: shutdown.signal });
         if (copied > 0) logger.info({ copied }, 'archives copied from the database to the storage');
       }),
     );
   }
   return async () => {
+    shutdown.abort();
     await Promise.all(stops.map((stop) => stop()));
   };
 }

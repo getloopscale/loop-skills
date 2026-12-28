@@ -65,7 +65,7 @@ export async function startTestRegistry(pgUri: string, options: TestRegistryOpti
     undefined,
     archives === undefined ? undefined : createSkillArchives(createDb(pool), archives.storage),
   );
-  await registerWorker({
+  registerWorker({
     queue,
     createHandler: h.createHandler,
     updateHandler: h.updateHandler,

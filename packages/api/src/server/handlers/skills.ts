@@ -41,7 +41,7 @@ export interface SkillsRoutesDeps {
   readonly revisionsStoreFor: (workspaceId: string) => RevisionsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
   readonly queue: PgBoss;
-  /** The bucket of the skill archives. Absent, the zip travels in the job and stays in the database. */
+  /** The bucket of the skill archives. Absent, the zip stays in the database. */
   readonly archives?: SkillArchives;
   readonly payloadValidator: PayloadValidator;
   readonly secretScanner: SecretScanner;
@@ -138,14 +138,19 @@ async function ingestPayload(deps: SkillsRoutesDeps, b64: unknown): Promise<Inge
   };
 }
 
-/** What the job carries of the zip: its key in the bucket, or the bytes when there is none. */
+/**
+ * What the job carries of the zip: its key in the bucket, and the bytes. The bytes go along
+ * until the release that drops the payload column, because a worker of the previous version may
+ * take the job during an upgrade or a rollback, and it reads nothing else.
+ */
 async function archiveFields(
   deps: SkillsRoutesDeps,
   workspaceId: string,
   ingest: IngestResult,
-): Promise<{ archive_key: string } | { payload_b64: string }> {
-  if (deps.archives === undefined) return { payload_b64: ingest.buffer.toString('base64') };
-  return { archive_key: await deps.archives.upload(workspaceId, ingest.buffer, ingest.validated.contentHash) };
+): Promise<{ archive_key?: string; payload_b64: string }> {
+  const payload_b64 = ingest.buffer.toString('base64');
+  if (deps.archives === undefined) return { payload_b64 };
+  return { payload_b64, archive_key: await deps.archives.upload(workspaceId, ingest.buffer, ingest.validated.contentHash) };
 }
 
 function fail(c: Context<AppEnv>, err: unknown): Response {
@@ -462,7 +467,19 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
   // Entrega UMA skill, nunca o catálogo: o custo de contexto é do agente, e uma rota que
   // devolvesse vários corpos convidaria a enchê-lo com o que não vai ser lido.
   app.get('/v1/skills/:id/instructions', async (c) => {
-    const found = await deps.skillsStoreFor(workspaceOf(c)).getInstructions(c.req.param('id'));
+    const store = deps.skillsStoreFor(workspaceOf(c));
+    const skillId = c.req.param('id');
+    const publisher = c.req.query('publisher');
+    const found = await store.getInstructions(skillId, publisher);
+    if (found === undefined && publisher === undefined && (await store.isPublicElsewhere(skillId))) {
+      return c.json(
+        {
+          error: 'publisher_required',
+          details: `"${skillId}" is a public skill of another workspace, and any workspace can publish that id; pass the \`publisher\` that search returned`,
+        },
+        409,
+      );
+    }
     // 404 cobre inexistente, apagada e privada-de-outro-inquilino — indistinguíveis de
     // propósito: um 403 confirmaria a existência de uma skill cujo nome é adivinhável.
     if (found === undefined) return c.json({ error: 'not_found' }, 404);

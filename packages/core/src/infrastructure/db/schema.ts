@@ -148,7 +148,7 @@ export const skills = pgTable(
     // um índice só em `category` seria varrido para todo tenant.
     index('skills_workspace_category_idx').on(t.workspaceId, t.category),
     index('skills_public_catalog_idx')
-      .on(t.workspaceId, t.skillId)
+      .on(t.skillId, t.workspaceId)
       .where(sql`${t.visibility} = 'public' AND ${t.deletedAt} IS NULL`),
   ],
 );
@@ -213,16 +213,17 @@ export const embeddings = pgTable(
     dimensions: integer('dimensions').notNull(),
     vector: vector('vector').notNull(),
     createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+    /** The current revision of a public skill. Kept by triggers (migration 0024). */
+    inPublicCatalog: boolean('in_public_catalog').notNull().default(false),
   },
   (t) => [
     uniqueIndex('embeddings_revision_provider_model_uq').on(t.revisionId, t.provider, t.model),
-    // O HNSW indexa APENAS o vetor — pgvector não aceita coluna de filtro liderando um
-    // índice ANN. O recorte do inquilino depende deste B-tree, que o planner combina com a
-    // busca vetorial. É exatamente aqui que mora o risco de recall medido em T5.1:
-    // pre-filter preserva recall mas pode abandonar o HNSW; post-filter usa o índice e
-    // derruba o recall.
+    // The vectors of one workspace are compared one by one, which is exact. The public ones,
+    // which every workspace searches, have an approximate index of their own.
     index('embeddings_workspace_idx').on(t.workspaceId),
-    index('embeddings_vector_hnsw').using('hnsw', t.vector.op('vector_cosine_ops')),
+    index('embeddings_public_hnsw')
+      .using('hnsw', t.vector.op('vector_cosine_ops'))
+      .where(sql`${t.inPublicCatalog}`),
   ],
 );
 
@@ -257,6 +258,9 @@ export const operations = pgTable(
       .on(t.workspaceId, t.idempotencyKey)
       .where(sql`${t.idempotencyKey} IS NOT NULL`),
     index('operations_workspace_idx').on(t.workspaceId),
+    index('operations_in_progress_idx')
+      .on(t.workspaceId, t.skillId)
+      .where(sql`${t.state} IN ('CREATING', 'UPDATING', 'DELETING')`),
   ],
 );
 
@@ -356,6 +360,8 @@ export const storedArchives = pgTable('stored_archives', {
 export const archiveBacklog = pgTable('archive_backlog', {
   revisionId: text('revision_id').primaryKey(),
   workspaceId: text('workspace_id').notNull(),
+  /** When a worker took it. */
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
 });
 
 /** Requests counted per principal or token in the current window (migration 0021). */

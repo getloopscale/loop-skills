@@ -672,6 +672,7 @@ export declare function createHybridRetriever(deps: HybridRetrieverDeps): SkillR
 // ==== domain/retrievers/index.d.ts ====
 /** Public barrel for the skill retrievers domain (port + adapters + RRF). */
 export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, } from './types.js';
+export { publisherSql } from './publisher.js';
 export { ParamBuilder } from './param-builder.js';
 export { createVectorRetriever, type VectorRetrieverDeps } from './vector-retriever.js';
 export { createKeywordRetriever, type KeywordRetrieverDeps } from './keyword-retriever.js';
@@ -728,7 +729,7 @@ import { type QueryExecutor, type RetrievedSkill } from './types.js';
  * wrapped in `RetrieverError` so a raw pg/driver error (which may carry the SQL
  * or connection detail) never leaks to the caller.
  */
-export declare function runRetrieveQuery(executor: QueryExecutor, sql: string, params: readonly unknown[]): Promise<RetrievedSkill[]>;
+export declare function runRetrieveQuery(executor: QueryExecutor, sql: string, params: readonly unknown[], settings?: Readonly<Record<string, string>>): Promise<RetrievedSkill[]>;
 
 // ==== domain/retrievers/param-builder.d.ts ====
 /**
@@ -742,6 +743,13 @@ export declare class ParamBuilder {
     getParams(): unknown[];
     getCount(): number;
 }
+
+// ==== domain/retrievers/publisher.d.ts ====
+/**
+ * SQL for the public id of the workspace that published a skill. A digest, so the catalogue does
+ * not show the workspace ids of customers. `workspaceColumn` is a column name, never user input.
+ */
+export declare function publisherSql(workspaceColumn: string): string;
 
 // ==== domain/retrievers/types.d.ts ====
 /**
@@ -788,6 +796,11 @@ export interface RetrievedSkill {
      * publicou do que veio de fora — e essa é a decisão que ele precisa tomar.
      */
     readonly origin?: 'own' | 'public';
+    /**
+     * Who published it, when `origin` is `public`. Ids are unique inside a workspace only, so any
+     * publisher can use the id of another. Pass this back to load the instructions of the skill.
+     */
+    readonly publisher?: string;
     /** Eixo de descoberta declarado por quem publicou (M23). Texto livre. */
     readonly category?: string;
     /**
@@ -828,7 +841,8 @@ export interface SkillRetriever {
 }
 /** Minimal SQL executor port — the api wires a pg-pool-backed implementation. */
 export interface QueryExecutor {
-    query<T>(sql: string, params: readonly unknown[]): Promise<T[]>;
+    /** `settings` are PostgreSQL settings that hold for this query only. */
+    query<T>(sql: string, params: readonly unknown[], settings?: Readonly<Record<string, string>>): Promise<T[]>;
 }
 /** Typed retriever error (never leaks secrets). */
 export declare class RetrieverError extends Error {
@@ -1091,7 +1105,7 @@ export interface WebhookSender {
 // ==== index.d.ts ====
 export { InvalidSkillIdError, isValidSkillId, parseSkillId, } from './domain/skill-id.js';
 export { type EmbeddingProvider, type EmbedOptions, EmbedderError, EMBEDDING_DIM, assertEmbeddingDim, createStubEmbedder, stubEmbed, type StubEmbedderOptions, createOpenAIEmbedder, type OpenAIEmbedderOptions, type OpenAIEmbeddingsClient, } from './domain/embedders/index.js';
-export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, ParamBuilder, createVectorRetriever, type VectorRetrieverDeps, createKeywordRetriever, type KeywordRetrieverDeps, createHybridRetriever, RetrieverTimeoutError, type HybridRetrieverDeps, rrfFuse, RRF_K, FUSION_POOL, } from './domain/retrievers/index.js';
+export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, ParamBuilder, publisherSql, createVectorRetriever, type VectorRetrieverDeps, createKeywordRetriever, type KeywordRetrieverDeps, createHybridRetriever, RetrieverTimeoutError, type HybridRetrieverDeps, rrfFuse, RRF_K, FUSION_POOL, } from './domain/retrievers/index.js';
 export { type FrontmatterErrorCode, parseFrontmatter, type SkillFrontmatter, SkillFrontmatterError, } from './domain/frontmatter.js';
 export { type PayloadErrorCode, type PayloadFile, type PayloadValidator, PayloadValidationError, type ValidatedPayload, } from './domain/payload-validator.js';
 export { type SecretFinding, type SecretScanner, } from './domain/secret-scanner.js';
@@ -1127,7 +1141,7 @@ import type { Pool } from 'pg';
  * "saudável" servindo erro em tudo é pior do que um serviço fora do ar, porque o painel o
  * conta como frota completa.
  */
-export declare function runMigrations(pool: Pool): Promise<void>;
+export declare function runMigrations(pool: Pool, migrationsFolder?: string): Promise<void>;
 
 // ==== infrastructure/db/schema.d.ts ====
 /** Embedding column dimension — derived from the domain contract (no drift). */
@@ -1842,6 +1856,23 @@ export declare const embeddings: import("drizzle-orm/pg-core").PgTableWithColumn
             columnType: "PgTimestamp";
             data: Date;
             driverParam: string;
+            notNull: true;
+            hasDefault: true;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        inPublicCatalog: import("drizzle-orm/pg-core").PgColumn<{
+            name: "in_public_catalog";
+            tableName: "embeddings";
+            dataType: "boolean";
+            columnType: "PgBoolean";
+            data: boolean;
+            driverParam: boolean;
             notNull: true;
             hasDefault: true;
             isPrimaryKey: false;
@@ -2665,6 +2696,23 @@ export declare const archiveBacklog: import("drizzle-orm/pg-core").PgTableWithCo
             isAutoincrement: false;
             hasRuntimeDefault: false;
             enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        claimedAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "claimed_at";
+            tableName: "archive_backlog";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
             baseColumn: never;
             identity: undefined;
             generated: undefined;

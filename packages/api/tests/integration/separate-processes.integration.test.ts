@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 
+import { grantServiceRoles } from '../../src/server/db-roles.js';
+
 import { closePool, getPool } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
 import { startStorage, type TestStorage } from './_helpers/storage.js';
@@ -148,6 +150,19 @@ describeIntegration('API and workers as separate processes', () => {
     await closePool();
   });
 
+  it('replicas that start together all grant the roles', async () => {
+    const owner = new Pool({ connectionString: uriFor(OWNER_ROLE), max: 6 });
+    try {
+      for (let round = 0; round < 5; round++) {
+        await Promise.all(
+          Array.from({ length: 6 }, () => grantServiceRoles(owner, { api: API_ROLE, worker: WORKER_ROLE })),
+        );
+      }
+    } finally {
+      await owner.end();
+    }
+  });
+
   it('the API answers with no worker, and the worker drains the queue with no API', async () => {
     const api = await start('api', API_ROLE);
     await publish(api, 'split-skill');
@@ -206,6 +221,19 @@ describeIntegration('API and workers as separate processes', () => {
       expect(output).toContain('exempt from row-level security');
     } finally {
       await getPool().query(`ALTER ROLE ${API_ROLE} NOBYPASSRLS`);
+    }
+  });
+
+  it('migrate refuses a role that a policy lets into every workspace', async () => {
+    const database = new Pool({ connectionString: uriFor() });
+    await database.query(`CREATE POLICY opened ON skills TO ${WORKER_ROLE} USING (true)`);
+    try {
+      const { code, output } = await migrate({ LOOPSKILLS_WORKER_DB_ROLE: WORKER_ROLE });
+      expect(code).not.toBe(0);
+      expect(output).toContain('row-level security policies of its own');
+    } finally {
+      await database.query('DROP POLICY opened ON skills');
+      await database.end();
     }
   });
 });

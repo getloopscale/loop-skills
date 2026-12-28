@@ -1,6 +1,7 @@
 import { buildLifecycleClause } from './lifecycle-clause.js';
 import { runRetrieveQuery } from './map-row.js';
 import { ParamBuilder } from './param-builder.js';
+import { publisherSql } from './publisher.js';
 import { type QueryExecutor, type RetrievedSkill, type RetrieveParams, type SkillRetriever } from './types.js';
 
 export interface KeywordRetrieverDeps {
@@ -44,14 +45,18 @@ export function createKeywordRetriever(deps: KeywordRetrieverDeps): SkillRetriev
       // e `shared` também não (organização é escopo que ainda não existe no dado). O
       // resultado declara a ORIGEM de cada linha, porque sem isso o consumidor não sabe se
       // está prestes a instalar código do próprio time ou de um terceiro.
+      //
+      // The query text becomes a `tsquery` once: inline, PostgreSQL built it again for each row.
       const sql = `
-        SELECT s.skill_id, s.name, s.description, ts_rank(s.search_tsv, ${tsQuery}) AS score,
+        WITH query AS MATERIALIZED (SELECT ${tsQuery} AS terms)
+        SELECT s.skill_id, s.name, s.description, ts_rank(s.search_tsv, (SELECT terms FROM query)) AS score,
                CASE WHEN s.workspace_id = ${wsPh} THEN 'own' ELSE 'public' END AS origin,
+               CASE WHEN s.workspace_id <> ${wsPh} THEN ${publisherSql('s.workspace_id')} END AS publisher,
                s.category, s.execution
         FROM skills s
         WHERE (s.workspace_id = ${wsPh} OR s.visibility = 'public')
-          AND s.deleted_at IS NULL AND s.search_tsv @@ ${tsQuery}${categoryClause}${lifecycleClause}
-        ORDER BY score DESC, s.skill_id ASC
+          AND s.deleted_at IS NULL AND s.search_tsv @@ (SELECT terms FROM query)${categoryClause}${lifecycleClause}
+        ORDER BY score DESC, s.skill_id ASC, s.workspace_id ASC
         LIMIT ${limitPh}
       `;
       return runRetrieveQuery(deps.executor, sql, b.getParams());

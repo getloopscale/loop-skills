@@ -11,14 +11,16 @@ import { type Logger } from '../logger.js';
 import { type ArchiveStorage } from './archive-storage.js';
 
 /**
- * How long an uploaded file waits for the version that will use it. Longer than every retry of
- * the job that carries its key.
+ * How long an uploaded file waits for the version that will use it. pg-boss keeps a job that no
+ * worker takes for 14 days, and the file has to outlive it.
  */
-const UNUSED_FILE_HOURS = 24;
+const UNUSED_FILE_DAYS = 15;
 const DOWNLOAD_SECONDS = 300;
 const SWEEP_BATCH = 500;
 /** Archives copied at the same time. Each is held in memory, up to 35 MB. */
 const COPY_CONCURRENCY = 4;
+/** A version another replica took this long ago and did not finish is taken again. */
+const COPY_CLAIM_MINUTES = 10;
 
 export interface SkillArchives {
   /** Stores the zip and returns its key. Unless a version uses the key, the file expires. */
@@ -51,7 +53,7 @@ export function createSkillArchives(db: Db, storage: ArchiveStorage): SkillArchi
       // the opposite order would leave a file that nothing knows about.
       await db.execute(sql`
         INSERT INTO stored_archives (object_key, workspace_id, delete_after)
-        VALUES (${key}, ${workspaceId}, now() + ${UNUSED_FILE_HOURS} * interval '1 hour')
+        VALUES (${key}, ${workspaceId}, now() + ${UNUSED_FILE_DAYS} * interval '1 day')
       `);
       await storage.put(key, zip, sha256);
       return key;
@@ -97,12 +99,15 @@ export interface CopyArchivesDeps {
   readonly scopedDb: Db;
   readonly archives: SkillArchives;
   readonly logger: Logger;
+  /** Stops the copy between files, so a long backlog does not hold a shutdown. */
+  readonly signal?: AbortSignal;
 }
 
 /**
  * Copies to the bucket the archives that are only in the database: those published before it
  * was configured, and those a replica of the previous version writes during an upgrade.
- * Returns how many versions it moved. One that fails is logged and stays for the next run.
+ * Replicas share the work. Returns how many versions this one moved. One that fails is logged and
+ * taken again later.
  */
 export async function copyArchivesToStorage(deps: CopyArchivesDeps): Promise<number> {
   const copyOne = async (workspaceId: string, revisionId: string): Promise<boolean> => {
@@ -125,21 +130,22 @@ export async function copyArchivesToStorage(deps: CopyArchivesDeps): Promise<num
         .where(and(own, isNull(skills.deletedAt)))
         .for('share', { of: skills });
       if (live.length === 0) return false;
-      await tx.update(skillRevisions).set({ archiveKey }).where(own);
-      return true;
+      const updated = await tx.update(skillRevisions).set({ archiveKey }).where(and(own, isNull(skillRevisions.archiveKey)));
+      return updated.rowCount === 1;
     });
   };
 
   let copied = 0;
-  let after = '';
-  for (;;) {
+  while (deps.signal?.aborted !== true) {
     const { rows } = await deps.db.execute<{ revision_id: string; workspace_id: string }>(sql`
-      SELECT revision_id, workspace_id FROM archive_backlog
-       WHERE revision_id > ${after} ORDER BY revision_id LIMIT ${COPY_CONCURRENCY}
+      UPDATE archive_backlog SET claimed_at = now() WHERE revision_id IN (
+        SELECT revision_id FROM archive_backlog
+         WHERE claimed_at IS NULL OR claimed_at < now() - ${COPY_CLAIM_MINUTES} * interval '1 minute'
+         LIMIT ${COPY_CONCURRENCY}
+         FOR UPDATE SKIP LOCKED
+      ) RETURNING revision_id, workspace_id
     `);
-    const last = rows.at(-1);
-    if (last === undefined) return copied;
-    after = last.revision_id;
+    if (rows.length === 0) return copied;
 
     const results = await Promise.all(
       rows.map(async (row) => {
@@ -150,7 +156,7 @@ export async function copyArchivesToStorage(deps: CopyArchivesDeps): Promise<num
         } catch (err) {
           deps.logger.error(
             { workspace_id: row.workspace_id, revision_id: row.revision_id, error: err instanceof Error ? err.message : String(err) },
-            'archive not copied to the storage, it is retried on the next run',
+            'archive not copied to the storage, it is tried again later',
           );
           return false;
         }
@@ -158,4 +164,5 @@ export async function copyArchivesToStorage(deps: CopyArchivesDeps): Promise<num
     );
     copied += results.filter(Boolean).length;
   }
+  return copied;
 }

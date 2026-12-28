@@ -37,7 +37,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
   beforeAll(async () => {
     boss = await startBoss();
     const h = buildWorkerHandlers(getPool(), createNoopLogger());
-    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
   });
   beforeEach(truncateAll);
   afterAll(async () => {
