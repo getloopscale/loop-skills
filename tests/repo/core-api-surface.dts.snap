@@ -2393,6 +2393,68 @@ export declare const webhookWorkspaces: import("drizzle-orm/pg-core").PgTableWit
     };
     dialect: "pg";
 }>;
+/**
+ * Current revisions that still need a vector. Holds ids only and sits outside row-level
+ * security, because the worker that empties it serves every workspace (migration 0020).
+ */
+export declare const embeddingBacklog: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "embedding_backlog";
+    schema: undefined;
+    columns: {
+        revisionId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "revision_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        skillId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "skill_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;

@@ -1,12 +1,13 @@
-import { tenantScopedPool } from 'loopscale-skills';
 import { pathToFileURL } from 'node:url';
 
 import { serve } from '@hono/node-server';
+import { tenantScopedPool } from 'loopscale-skills';
 import { assertEmbeddingDim } from 'loopscale-skills';
 import { runMigrations } from 'loopscale-skills/migrate';
 
 import { createApp } from './server/app.js';
 import { createDb, createPool } from './server/db.js';
+import { drainEmbeddingBacklog } from './server/embed/embed-backlog.js';
 import {
   createEmbedEnqueuer,
   createEmbedSkillHandler,
@@ -169,6 +170,15 @@ async function main(): Promise<void> {
     queue,
     handler: createEmbedSkillHandler({ embeddingsStoreFor, embedder, logger }),
     logger,
+  });
+
+  // Revisions that lost their vector to #229. In the background: a long backlog must not
+  // delay the boot, and a failure here leaves the rows for the next start.
+  void drainEmbeddingBacklog({ db: createDb(pool), queue, logger }).catch((err: unknown) => {
+    logger.error(
+      { error: err instanceof Error ? err.message : String(err) },
+      'embedding backlog not enqueued — it is retried at the next start',
+    );
   });
 
   // Webhook delivery worker + dead-letter consumer (SSRF-safe pinned egress).

@@ -147,6 +147,9 @@ export const skills = pgTable(
     // O filtro por categoria roda ANTES da busca semântica e sempre sob o inquilino —
     // um índice só em `category` seria varrido para todo tenant.
     index('skills_workspace_category_idx').on(t.workspaceId, t.category),
+    index('skills_public_catalog_idx')
+      .on(t.workspaceId, t.skillId)
+      .where(sql`${t.visibility} = 'public' AND ${t.deletedAt} IS NULL`),
   ],
 );
 
@@ -313,6 +316,16 @@ export type OperationRow = typeof operations.$inferSelect;
 export const webhookWorkspaces = pgTable('webhook_workspaces', {
   workspaceId: text('workspace_id').primaryKey(),
   createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Current revisions that still need a vector. Holds ids only and sits outside row-level
+ * security, because the worker that empties it serves every workspace (migration 0020).
+ */
+export const embeddingBacklog = pgTable('embedding_backlog', {
+  revisionId: text('revision_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  skillId: text('skill_id').notNull(),
 });
 
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
