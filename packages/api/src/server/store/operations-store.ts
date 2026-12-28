@@ -111,7 +111,8 @@ export function createOperationsStore(db: Db, workspaceId: string): OperationsSt
     },
 
     async hasEarlierInProgress(operationId) {
-      // Older than any retry of its job, an operation still in progress lost that job.
+      // The process can die between accepting an operation and enqueuing its job. An hour is longer
+      // than a job with every retry expired, so past it the operation no longer holds the skill.
       const { rows } = await db.execute(sql`
         SELECT 1
           FROM operations mine
@@ -120,7 +121,7 @@ export function createOperationsStore(db: Db, workspaceId: string): OperationsSt
            AND earlier.skill_id = mine.skill_id
            AND earlier.state IN ('CREATING', 'UPDATING', 'DELETING')
            AND (earlier.create_time, earlier.operation_id) < (mine.create_time, mine.operation_id)
-           AND earlier.create_time > mine.create_time - interval '15 minutes'
+           AND earlier.create_time > now() - interval '1 hour'
          WHERE mine.workspace_id = ${workspaceId}
            AND mine.operation_id = ${operationId}
          LIMIT 1
