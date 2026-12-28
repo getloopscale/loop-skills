@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M22 — cunhagem de PLATAFORMA: `POST /v1/platform/keys`.
@@ -41,7 +42,7 @@ describeIntegration('M22 — cunhagem de plataforma', () => {
   });
 
   const app = (platformKey?: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

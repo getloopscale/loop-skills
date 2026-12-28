@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M27 — a adoção estava do LADO ERRADO da fronteira de autenticação.
@@ -39,7 +40,7 @@ describeIntegration('M27 — adoção vive atrás da autenticação', () => {
   };
 
   const app = () =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

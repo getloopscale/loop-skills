@@ -7,6 +7,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { storedFile } from './_helpers/storage.js';
 
 /**
  * M27 — a coluna `version` passa a ser ESCRITA.
@@ -27,7 +28,7 @@ describeIntegration('M27 — a versão é escrita e o canal a enxerga', () => {
       skillId,
       name: skillId,
       description: 'Faz X. Use quando Y.',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: `h-${skillId}-${version ?? 'sem'}`,
       frontmatter: { name: skillId, description: 'd' },
       skillMd: `# ${skillId}`,
@@ -65,7 +66,7 @@ describeIntegration('M27 — a versão é escrita e o canal a enxerga', () => {
     await publicar('compartilhada', '1.0.0');
     await createSkillsStore(createDb(getPool()), 'ws_alheio').createWithRevision({
       skillId: 'compartilhada', name: 'compartilhada', description: 'd',
-      payload: Buffer.from('z'), contentHash: 'h-outro',
+      archiveKey: await storedFile(), contentHash: 'h-outro',
       frontmatter: { name: 'compartilhada', description: 'd' }, skillMd: '#',
       version: '9.9.9',
     });

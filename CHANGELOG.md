@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `LOOPSKILLS_S3_BUCKET` is required, and the process refuses to start without it. Skill archives are written to the bucket and read from it only. Any S3 server works, with `LOOPSKILLS_S3_ENDPOINT`. Before upgrading, run 0.20.0 with the bucket set until it has copied every archive: the migration of this version stops while `archive_backlog` has rows. (#241)
+- The publish job carries the reference of the archive and no longer its content. (#241)
+- `GET /v1/skills/{id}/revisions/{revisionId}/payload` always answers with a redirect to a signed address, and 404 once the skill is deleted. (#241)
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

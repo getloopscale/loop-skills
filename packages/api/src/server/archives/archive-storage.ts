@@ -23,14 +23,14 @@ export interface ArchiveStorageConfig {
   readonly credentials?: { readonly accessKeyId: string; readonly secretAccessKey: string };
 }
 
-/** Undefined when no bucket is set: the archives then stay in the database. */
-export function archiveStorageFromEnv(env: NodeJS.ProcessEnv): ArchiveStorage | undefined {
+/** Throws when no bucket is set: the service has nowhere else to keep the archives. */
+export function archiveStorageFromEnv(env: NodeJS.ProcessEnv): ArchiveStorage {
   const read = (name: string): string | undefined => {
     const value = env[`LOOPSKILLS_S3_${name}`]?.trim();
     return value === '' ? undefined : value;
   };
   const bucket = read('BUCKET');
-  if (bucket === undefined) return undefined;
+  if (bucket === undefined) throw new Error('LOOPSKILLS_S3_BUCKET is required: the skill archives live in an S3 bucket');
   const endpoint = read('ENDPOINT');
   const publicEndpoint = read('PUBLIC_ENDPOINT');
   const accessKeyId = read('ACCESS_KEY_ID');

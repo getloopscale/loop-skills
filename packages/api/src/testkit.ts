@@ -26,15 +26,15 @@ export interface TestRegistry {
   truncate(): Promise<void>;
   /** Address of the same registry over HTTP, for what a call in process does not show, such as redirects. */
   readonly url: string;
-  /** Overwrites every archive in the bucket with other bytes. Needs `s3Endpoint`. */
+  /** Overwrites every archive in the bucket with other bytes. */
   corruptArchives(): Promise<void>;
   /** Stop the server and the queue, and close the pool. */
   stop(): Promise<void>;
 }
 
 export interface TestRegistryOptions {
-  /** Keeps the archives in a new bucket of this S3 server, whose credentials are `test-access` and `test-secret`. */
-  readonly s3Endpoint?: string;
+  /** S3 server for the archives. Its credentials are `test-access` and `test-secret`. */
+  readonly s3Endpoint: string;
 }
 
 async function createTestBucket(endpoint: string) {
@@ -49,7 +49,7 @@ async function createTestBucket(endpoint: string) {
   return { s3, bucket: config.bucket, storage: createS3ArchiveStorage(config) };
 }
 
-export async function startTestRegistry(pgUri: string, options: TestRegistryOptions = {}): Promise<TestRegistry> {
+export async function startTestRegistry(pgUri: string, options: TestRegistryOptions): Promise<TestRegistry> {
   const pool = new Pool({ connectionString: pgUri });
   // Silencioso de propósito no testkit — mas EXPLÍCITO, não omitido: o compilador agora
   // exige a decisão, que é o ponto do LT-039.
@@ -58,12 +58,11 @@ export async function startTestRegistry(pgUri: string, options: TestRegistryOpti
   await queue.createQueue(JOB_NAMES.CREATE_SKILL);
   await queue.createQueue(JOB_NAMES.UPDATE_SKILL);
   await queue.createQueue(JOB_NAMES.DELETE_SKILL);
-  const archives = options.s3Endpoint === undefined ? undefined : await createTestBucket(options.s3Endpoint);
+  const { s3, bucket, storage } = await createTestBucket(options.s3Endpoint);
   const h = buildWorkerHandlers(
     pool,
+    createSkillArchives(createDb(pool), storage),
     createNoopLogger(),
-    undefined,
-    archives === undefined ? undefined : createSkillArchives(createDb(pool), archives.storage),
   );
   registerWorker({
     queue,
@@ -71,7 +70,7 @@ export async function startTestRegistry(pgUri: string, options: TestRegistryOpti
     updateHandler: h.updateHandler,
     deleteHandler: h.deleteHandler,
   });
-  const app = createApp({ pool, queue, ...(archives !== undefined ? { archiveStorage: archives.storage } : {}) });
+  const app = createApp({ pool, queue, archiveStorage: storage });
   const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
   await new Promise<void>((resolve) => { server.once('listening', resolve); });
   const fetch = ((input: string | URL | Request, init?: RequestInit) =>
@@ -80,10 +79,8 @@ export async function startTestRegistry(pgUri: string, options: TestRegistryOpti
     fetch,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async corruptArchives() {
-      if (archives === undefined) throw new Error('this registry has no bucket');
-      const { s3, bucket: Bucket } = archives;
-      for (const { Key } of (await s3.send(new ListObjectsV2Command({ Bucket }))).Contents ?? []) {
-        await s3.send(new PutObjectCommand({ Bucket, Key, Body: 'not the published archive' }));
+      for (const { Key } of (await s3.send(new ListObjectsV2Command({ Bucket: bucket }))).Contents ?? []) {
+        await s3.send(new PutObjectCommand({ Bucket: bucket, Key, Body: 'not the published archive' }));
       }
     },
     async truncate() {

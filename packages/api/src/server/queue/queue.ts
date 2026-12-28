@@ -96,7 +96,7 @@ export interface CreateSkillJobData {
   readonly content_hash: string;
   /** Key of the zip in the bucket. */
   readonly archive_key?: string;
-  /** The zip itself. */
+  /** The zip itself, in a job enqueued by a version up to 0.20.0. */
   readonly payload_b64?: string;
   readonly frontmatter: Record<string, unknown>;
   /** M3: SKILL.md text — embedding source persisted on the revision. */
@@ -125,7 +125,7 @@ export interface UpdateSkillJobData {
   readonly content_hash?: string;
   /** Key of the zip in the bucket. */
   readonly archive_key?: string;
-  /** The zip itself. */
+  /** The zip itself, in a job enqueued by a version up to 0.20.0. */
   readonly payload_b64?: string;
   readonly frontmatter?: Record<string, unknown>;
   /** M3: SKILL.md text — present when the payload (zippedFilesystem) changed. */

@@ -10,6 +10,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * M27 — as rotas que faltavam: CANAIS e BUNDLES.
@@ -48,11 +49,11 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
     const skills = createSkillsStore(createDb(pool), WS);
     await skills.createWithRevision({
       skillId: 'vendas', name: 'vendas', description: 'd',
-      payload: Buffer.from('z'), contentHash: 'h-1.0.0',
+      archiveKey: await storedFile(), contentHash: 'h-1.0.0',
       frontmatter: {}, skillMd: '#', version: '1.0.0',
     });
     await skills.addRevision('vendas', {
-      payload: Buffer.from('z'), contentHash: 'h-1.1.0',
+      archiveKey: await storedFile(), contentHash: 'h-1.1.0',
       frontmatter: {}, skillMd: '#', version: '1.1.0',
     });
   });
@@ -62,7 +63,7 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
   });
 
   const app = (userId = 'u_admin', scopes: Principal['scopes'] = ['skills:admin']) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),
@@ -176,7 +177,7 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
   it("promoting another skill's revision is refused", async () => {
     await createSkillsStore(createDb(getPool()), WS).createWithRevision({
       skillId: 'outra', name: 'outra', description: 'd',
-      payload: Buffer.from('z'), contentHash: 'h-outra',
+      archiveKey: await storedFile(), contentHash: 'h-outra',
       frontmatter: {}, skillMd: '#', version: '1.0.0',
     });
     const { rows } = await getPool().query<{ revision_id: string }>(
@@ -249,7 +250,7 @@ describeIntegration('M27 — rotas de canal e de bundle', () => {
     const criar = await app().request('/v1/bundles', json({ name: 'meu' }));
     const { bundle_id } = (await criar.json()) as { bundle_id: string };
 
-    const alheio = createApp({
+    const alheio = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

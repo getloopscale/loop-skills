@@ -9,6 +9,7 @@ import { createMembersStore } from '../../src/server/store/members-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M13 DoD #5 — matriz papel × rota, e o anti-escalation do DoD #4.
@@ -30,7 +31,7 @@ describeIntegration('M13 — matriz papel × rota + anti-escalation', () => {
   let boss: Awaited<ReturnType<typeof startBoss>>;
 
   const appAs = (userId: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

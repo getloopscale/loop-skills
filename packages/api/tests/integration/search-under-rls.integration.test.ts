@@ -23,6 +23,7 @@ import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 /**
  * Search as the deployed service runs it: over a role that row-level security binds, through
@@ -92,7 +93,7 @@ describeIntegration('search under row-level security', () => {
     const embeddingsStoreFor = (ws: string): ReturnType<typeof createEmbeddingsStore> =>
       createEmbeddingsStore(db, ws);
     const handlers = buildWorkerHandlers(
-      pool,
+      pool, archivesInMemory(pool),
       logger,
       createEmbedEnqueuer({ queue: boss, embeddingsStoreFor, logger }),
     );
@@ -105,7 +106,7 @@ describeIntegration('search under row-level security', () => {
       handler: createEmbedSkillHandler({ embeddingsStoreFor, embedder, logger }),
       logger,
     });
-    app = createApp({
+    app = createApp({ archiveStorage: filesInMemory,
       pool,
       queue: boss,
       logger,

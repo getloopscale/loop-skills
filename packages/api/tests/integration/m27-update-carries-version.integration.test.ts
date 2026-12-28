@@ -12,6 +12,7 @@ import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64 } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * Frontmatter COM versão — o helper compartilhado não a declara, e é justamente o trânsito
@@ -73,7 +74,7 @@ describeIntegration('M27 — a atualização carrega a versão declarada', () =>
         return boss.send(nome, dados as object, opts as object);
       },
     };
-    const a = createApp({
+    const a = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: espiao as never,
       logger: createNoopLogger(),
@@ -90,7 +91,7 @@ describeIntegration('M27 — a atualização carrega a versão declarada', () =>
       skillId: 'versionada',
       name: 'versionada',
       description: 'primeira publicacao',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h1',
       frontmatter: {},
       skillMd: '#',
@@ -117,6 +118,7 @@ describeIntegration('M27 — a atualização carrega a versão declarada', () =>
     const handle = createUpdateSkillHandler({
       skillsStoreFor: () => skills,
       operationsStoreFor: () => ops,
+      archives: archivesInMemory(getPool()),
       logger: createNoopLogger(),
     });
     await handle(job?.dados as never, 0);

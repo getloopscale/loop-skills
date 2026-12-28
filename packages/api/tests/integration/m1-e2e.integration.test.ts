@@ -12,6 +12,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -49,7 +50,7 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
 
   beforeAll(async () => {
     boss = await startBoss();
-    const handlers = buildWorkerHandlers(getPool(), createNoopLogger());
+    const handlers = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), createNoopLogger());
     registerWorker({
       queue: boss,
       pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,
@@ -65,7 +66,7 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
   });
 
   function makeApp(): Hono<AppEnv> {
-    return createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
+    return createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
   }
 
   it('POST valid payload → done → GET skill has frontmatter name/description + a revision', async () => {
@@ -272,7 +273,7 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
   });
 
   it('rejects an oversized body with 413 (DoS guard)', async () => {
-    const tiny = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1, maxBodyBytes: 64 });
+    const tiny = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1, maxBodyBytes: 64 });
     const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('big-skill') }]);
     const res = await postSkill(tiny, 'big-skill', zip);
     expect(res.status).toBe(413);

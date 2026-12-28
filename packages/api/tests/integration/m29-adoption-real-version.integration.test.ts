@@ -11,6 +11,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * A adoção precisa dizer QUAL versão foi instalada.
@@ -46,7 +47,7 @@ describeIntegration('adoção registra a revisão real, não o nome do canal', (
       skillId: 'sk_tel',
       name: 'sk_tel',
       description: 'd',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h1',
       frontmatter: {},
       skillMd: '#',
@@ -64,7 +65,7 @@ describeIntegration('adoção registra a revisão real, não o nome do canal', (
     await bundles.setItems(bundleId, [{ skillId: 'sk_tel', channel: 'stable' }]);
     const { token } = await bundles.mintToken(bundleId, { ttlMs: 86_400_000 });
 
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool,
       queue: boss,
       logger: createNoopLogger(),
@@ -94,7 +95,7 @@ describeIntegration('adoção registra a revisão real, não o nome do canal', (
     const skills = createSkillsStore(db, WS);
     await skills.createWithRevision({
       skillId: 'sk_sem_canal', name: 'sk_sem_canal', description: 'd',
-      payload: Buffer.from('z'), contentHash: 'h2', frontmatter: {}, skillMd: '#', version: '1.0.0',
+      archiveKey: await storedFile(), contentHash: 'h2', frontmatter: {}, skillMd: '#', version: '1.0.0',
     });
 
     const bundles = createBundlesStore(db, WS);
@@ -102,7 +103,7 @@ describeIntegration('adoção registra a revisão real, não o nome do canal', (
     await bundles.setItems(bundleId, [{ skillId: 'sk_sem_canal', channel: 'beta' }]);
     const { token } = await bundles.mintToken(bundleId, { ttlMs: 86_400_000 });
 
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool, queue: boss, logger: createNoopLogger(), reservationHours: 1,
       distribution: { defaultQuota: 100, windowMs: 60_000 },
     });

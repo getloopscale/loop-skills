@@ -8,6 +8,7 @@ import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * REGRESSÃO — o inquilino precisa ATRAVESSAR A FILA.
@@ -43,7 +44,7 @@ describeIntegration('M13 — o job carrega o inquilino', () => {
       },
     };
 
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: espiao as never,
       logger: createNoopLogger(),
@@ -94,7 +95,7 @@ describeIntegration('M27 — o job carrega versão, categoria e modo de execuç�
       },
     };
 
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: espiao as never,
       logger: createNoopLogger(),

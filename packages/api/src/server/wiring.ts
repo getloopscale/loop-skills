@@ -43,9 +43,9 @@ export interface WorkerHandlers {
  */
 export function buildWorkerHandlers(
   pool: Pool,
+  archives: SkillArchives,
   logger: Logger = createJsonLogger(),
   onTerminal?: OnOperationTerminal,
-  archives?: SkillArchives,
 ): WorkerHandlers {
   // Scoped: every job opens the scope of its own workspace (see `runOperationJob`), and only
   // this pool turns that scope into `app.workspace_id`, which the RLS policies read.
@@ -55,7 +55,7 @@ export function buildWorkerHandlers(
     skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
     operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
     logger,
-    ...(archives !== undefined ? { archives } : {}),
+    archives,
     ...(onTerminal !== undefined ? { onTerminal } : {}),
   };
   return {

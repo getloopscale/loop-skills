@@ -1585,7 +1585,7 @@ export declare const skillRevisions: import("drizzle-orm/pg-core").PgTableWithCo
             columnType: "PgCustomColumn";
             data: Buffer<ArrayBufferLike>;
             driverParam: Buffer<ArrayBufferLike>;
-            notNull: true;
+            notNull: false;
             hasDefault: false;
             isPrimaryKey: false;
             isAutoincrement: false;
@@ -2650,65 +2650,6 @@ export declare const storedArchives: import("drizzle-orm/pg-core").PgTableWithCo
             driverParam: boolean;
             notNull: true;
             hasDefault: true;
-            isPrimaryKey: false;
-            isAutoincrement: false;
-            hasRuntimeDefault: false;
-            enumValues: undefined;
-            baseColumn: never;
-            identity: undefined;
-            generated: undefined;
-        }, {}, {}>;
-    };
-    dialect: "pg";
-}>;
-/** Versions whose archive is not in the bucket yet (migration 0023). */
-export declare const archiveBacklog: import("drizzle-orm/pg-core").PgTableWithColumns<{
-    name: "archive_backlog";
-    schema: undefined;
-    columns: {
-        revisionId: import("drizzle-orm/pg-core").PgColumn<{
-            name: "revision_id";
-            tableName: "archive_backlog";
-            dataType: "string";
-            columnType: "PgText";
-            data: string;
-            driverParam: string;
-            notNull: true;
-            hasDefault: false;
-            isPrimaryKey: true;
-            isAutoincrement: false;
-            hasRuntimeDefault: false;
-            enumValues: [string, ...string[]];
-            baseColumn: never;
-            identity: undefined;
-            generated: undefined;
-        }, {}, {}>;
-        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
-            name: "workspace_id";
-            tableName: "archive_backlog";
-            dataType: "string";
-            columnType: "PgText";
-            data: string;
-            driverParam: string;
-            notNull: true;
-            hasDefault: false;
-            isPrimaryKey: false;
-            isAutoincrement: false;
-            hasRuntimeDefault: false;
-            enumValues: [string, ...string[]];
-            baseColumn: never;
-            identity: undefined;
-            generated: undefined;
-        }, {}, {}>;
-        claimedAt: import("drizzle-orm/pg-core").PgColumn<{
-            name: "claimed_at";
-            tableName: "archive_backlog";
-            dataType: "date";
-            columnType: "PgTimestamp";
-            data: Date;
-            driverParam: string;
-            notNull: false;
-            hasDefault: false;
             isPrimaryKey: false;
             isAutoincrement: false;
             hasRuntimeDefault: false;

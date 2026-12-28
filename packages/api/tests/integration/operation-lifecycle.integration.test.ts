@@ -16,6 +16,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory, storedFile } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -36,7 +37,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
 
   beforeAll(async () => {
     boss = await startBoss();
-    const h = buildWorkerHandlers(getPool(), createNoopLogger());
+    const h = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), createNoopLogger());
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
   });
   beforeEach(truncateAll);
@@ -46,7 +47,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
   });
 
   it('resending the same Idempotency-Key returns the same operation (one skill)', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('idem-skill') }]);
     const post = () =>
       app.request('/v1/skills', {
@@ -68,7 +69,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
   it('GET /v1/operations/:id says whether the operation is done', async () => {
     // A client that polls has to know when to stop. ACTIVE and FAILED are final; reading that
     // from the state name alone needed the contract source.
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const ops = createOperationsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const read = async (id: string) =>
       (await (await app.request(`/v1/operations/${id}`)).json()) as { state: string; done: boolean };
@@ -91,11 +92,11 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
     const skills = createSkillsStore(db, DEFAULT_WORKSPACE_ID);
     // pre-create the skill so createWithRevision hits the unique constraint (business rule).
     await skills.createWithRevision({
-      skillId: 'dup', name: 'X', description: '', payload: Buffer.from('z'), contentHash: 'h', frontmatter: {}, skillMd: '# X',
+      skillId: 'dup', name: 'X', description: '', archiveKey: await storedFile(), contentHash: 'h', frontmatter: {}, skillMd: '# X',
     });
     await ops.create({ operationId: 'op_dup', skillId: 'dup', type: 'create_skill', initialState: 'CREATING' });
 
-    const handle = createCreateSkillHandler({ skillsStoreFor: () => skills, operationsStoreFor: () => ops, logger: createNoopLogger() });
+    const handle = createCreateSkillHandler({ skillsStoreFor: () => skills, operationsStoreFor: () => ops, archives: archivesInMemory(getPool()), logger: createNoopLogger() });
     // retryCount 0 — business rule must NOT throw (no retry) and mark FAILED.
     await handle(
       { operation_id: 'op_dup', skill_id: 'dup', trace_id: 'tr-test', name: 'Y', description: '', content_hash: 'h2', payload_b64: Buffer.from('z2').toString('base64'), frontmatter: {}, skill_md: '# Y' },
@@ -128,7 +129,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
         return realSkills.createWithRevision(input);
       },
     };
-    const handle = createCreateSkillHandler({ skillsStoreFor: () => flakySkills, operationsStoreFor: () => ops, logger: createNoopLogger() });
+    const handle = createCreateSkillHandler({ skillsStoreFor: () => flakySkills, operationsStoreFor: () => ops, archives: archivesInMemory(getPool()), logger: createNoopLogger() });
     const data = { operation_id: 'op_t', skill_id: 'transient', trace_id: 'tr-test', name: 'T', description: '', content_hash: 'h', payload_b64: Buffer.from('z').toString('base64'), frontmatter: {}, skill_md: '# T' };
 
     // attempt 0: transient throw → re-thrown (pg-boss would retry), state still CREATING.
@@ -140,7 +141,7 @@ describeIntegration('operation lifecycle: states, idempotency, retry (T1.1)', ()
   });
 
   it('two CONCURRENT requests with the same Idempotency-Key create exactly one operation', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const zip = await buildZipBase64([{ path: 'SKILL.md', content: skillMd('race-skill') }]);
     const post = () =>
       app.request('/v1/skills', {

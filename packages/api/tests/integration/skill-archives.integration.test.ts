@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
 import { type ArchiveStorage } from '../../src/server/archives/archive-storage.js';
-import { copyArchivesToStorage, createSkillArchives } from '../../src/server/archives/skill-archives.js';
+import { createSkillArchives } from '../../src/server/archives/skill-archives.js';
 import { createDb } from '../../src/server/db.js';
 import { createNoopLogger } from '../../src/server/logger.js';
 import { type CreateSkillJobData, JOB_NAMES } from '../../src/server/queue/queue.js';
@@ -52,18 +52,17 @@ describeIntegration('skill archives in the bucket', () => {
     await closePool();
   });
 
-  const appWith = (archiveStorage?: ArchiveStorage) =>
+  const appWith = (archiveStorage: ArchiveStorage) =>
     createApp({
       pool,
       queue: boss,
       logger: createNoopLogger(),
       reservationHours: 1,
       authVerifier: { resolvePrincipal: () => Promise.resolve(principal) },
-      ...(archiveStorage !== undefined ? { archiveStorage } : {}),
+      archiveStorage,
     });
   const archivesOn = (storage: ArchiveStorage) => createSkillArchives(createDb(pool), storage);
-  const handlersOn = (storage?: ArchiveStorage) =>
-    buildWorkerHandlers(pool, createNoopLogger(), undefined, storage === undefined ? undefined : archivesOn(storage));
+  const handlersOn = (storage: ArchiveStorage) => buildWorkerHandlers(pool, archivesOn(storage), createNoopLogger());
   const request = (path: string, init: RequestInit = {}, app = appWith(bucket.storage)) =>
     app.request(path, { ...init, headers: { 'content-type': 'application/json', authorization: 'Bearer t' } });
 
@@ -88,12 +87,12 @@ describeIntegration('skill archives in the bucket', () => {
   };
   const expireUnused = () => getPool().query("UPDATE stored_archives SET delete_after = now() - interval '1 second' WHERE delete_after IS NOT NULL");
 
-  it('the job carries the key of the file, and its content for a worker of the previous version', async () => {
+  it('the job carries the key of the file and not its content', async () => {
     const { job, zip } = await enqueuePublish('by-reference');
 
     expect(await bucket.keys()).toEqual([job.archive_key]);
-    // 0.19.0 reads `payload_b64` only. Without it, that worker drops an update and calls it done.
-    expect(Buffer.from(job.payload_b64 ?? '', 'base64').equals(zip)).toBe(true);
+    expect(JSON.stringify(job)).not.toContain(zip.toString('base64').slice(0, 40));
+    expect(job).not.toHaveProperty('payload_b64');
   });
 
   it('a version is downloaded from a signed address, byte for byte', async () => {
@@ -122,33 +121,15 @@ describeIntegration('skill archives in the bucket', () => {
     expect(await revisions('tampered')).toEqual([]);
   });
 
-  it('versions published before the bucket stay installable, during the copy and after it', async () => {
-    const { job, zip } = await enqueuePublish('older', appWith());
-    await handlersOn().createHandler(job, 0);
-    expect(await revisions('older')).toMatchObject([{ archive_key: null }]);
+  it('a job that brings the zip, enqueued by 0.20.0 without a bucket, still publishes', async () => {
+    const { job, zip } = await enqueuePublish('in-flight');
+    const older = Object.fromEntries(Object.entries(job).filter(([field]) => field !== 'archive_key')) as unknown as CreateSkillJobData;
 
-    const before = await payloadOf('older');
-    expect(before.status).toBe(200);
-    expect(Buffer.from(await before.arrayBuffer()).equals(zip)).toBe(true);
-
-    const deps = { db: createDb(pool), scopedDb: createDb(tenantScopedPool(pool)), archives: archivesOn(bucket.storage), logger: createNoopLogger() };
-    expect(await copyArchivesToStorage(deps)).toBe(1);
-    expect(await copyArchivesToStorage(deps)).toBe(0);
-
-    const after = await payloadOf('older');
-    expect(after.status).toBe(302);
-    const file = Buffer.from(await (await fetch(after.headers.get('location') ?? '')).arrayBuffer());
-    expect(file.equals(zip)).toBe(true);
-  });
-
-  it('a job enqueued before the bucket was configured still publishes, to the bucket', async () => {
-    const { job } = await enqueuePublish('in-flight', appWith());
-    expect(job.payload_b64).toBeDefined();
-
-    await handlersOn(bucket.storage).createHandler(job, 0);
+    await handlersOn(bucket.storage).createHandler({ ...older, payload_b64: zip.toString('base64') }, 0);
 
     expect(await operationState(job)).toBe('ACTIVE');
-    expect((await payloadOf('in-flight')).status).toBe(302);
+    const file = await fetch((await payloadOf('in-flight')).headers.get('location') ?? '');
+    expect(Buffer.from(await file.arrayBuffer()).equals(zip)).toBe(true);
   });
 
   it('deleting a skill deletes the files of every version, and no other', async () => {
@@ -193,37 +174,6 @@ describeIntegration('skill archives in the bucket', () => {
     expect(rows).toEqual([{ outlives: true }]);
   });
 
-  const storedInDatabase = async (count: number): Promise<void> => {
-    for (let n = 0; n < count; n++) {
-      await handlersOn().createHandler((await enqueuePublish(`older-${n}`, appWith())).job, 0);
-    }
-  };
-  const copyDeps = (storage: ArchiveStorage) => ({
-    db: createDb(pool), scopedDb: createDb(tenantScopedPool(pool)), archives: archivesOn(storage), logger: createNoopLogger(),
-  });
-
-  it('replicas copying at the same time upload each older version once', async () => {
-    await storedInDatabase(9);
-    let uploads = 0;
-    const counting: ArchiveStorage = { ...bucket.storage, put: (...args) => { uploads += 1; return bucket.storage.put(...args); } };
-
-    const copied = await Promise.all([1, 2, 3].map(() => copyArchivesToStorage(copyDeps(counting))));
-
-    expect(copied.reduce((a, b) => a + b, 0)).toBe(9);
-    expect(uploads).toBe(9);
-  });
-
-  it('copying stops between files when the worker shuts down', async () => {
-    await storedInDatabase(9);
-    const shutdown = new AbortController();
-    const stopping: ArchiveStorage = { ...bucket.storage, put: (...args) => { shutdown.abort(); return bucket.storage.put(...args); } };
-
-    const copied = await copyArchivesToStorage({ ...copyDeps(stopping), signal: shutdown.signal });
-
-    expect(copied).toBeLessThan(9);
-    expect(await copyArchivesToStorage(copyDeps(bucket.storage))).toBe(9 - copied);
-  });
-
   it('an update that arrives after the delete adds no version and keeps no file', async () => {
     await handlersOn(bucket.storage).createHandler((await enqueuePublish('gone')).job, 0);
     const store = createSkillsStore(createDb(tenantScopedPool(pool)), WORKSPACE);
@@ -232,7 +182,7 @@ describeIntegration('skill archives in the bucket', () => {
     await withWorkspaceScope(WORKSPACE, () => store.softDelete('gone', new Date(Date.now() + 60_000)));
 
     await expect(withWorkspaceScope(WORKSPACE, () =>
-      store.addRevision('gone', { payload: zip, archiveKey, contentHash: sha256(zip), frontmatter: {}, skillMd: 'late' }),
+      store.addRevision('gone', { archiveKey, contentHash: sha256(zip), frontmatter: {}, skillMd: 'late' }),
     )).rejects.toThrow('gone');
 
     expect(await revisions('gone')).toHaveLength(1);
