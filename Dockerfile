@@ -7,7 +7,7 @@
 # worker morto chegar ao host de dev com a esteira verde.
 
 # ── build ────────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim AS build
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
 WORKDIR /app
 
 # O pnpm pede confirmação interativa antes de purgar `node_modules` e aborta sem TTY
@@ -42,7 +42,7 @@ RUN pnpm run build
 # 44 dos 47 achados vinham daí. Instalar produção numa árvore que NUNCA teve devDependencies
 # elimina a classe inteira, em vez de remediar CVE por CVE. Mesmo desenho do estágio
 # `production-deps` do loopmem.
-FROM node:22-slim AS production-deps
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS production-deps
 WORKDIR /app
 ENV CI=true
 
@@ -60,7 +60,7 @@ RUN corepack enable && corepack prepare --activate
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # ── runtime ──────────────────────────────────────────────────────────────────────────────
-FROM node:22-slim AS runtime
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -86,6 +86,12 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 # The base tag lags behind Debian's security updates: on 2026-12-02 the Trivy gate refused the
 # image for pam, zstd and zlib CVEs that Debian 12 had already fixed (#163). Upgrading here, while
 # the stage is still root, takes the fixes without waiting for a new tag.
+#
+# OS_UPGRADE_RUN changes on every publish run (.github/workflows/publish.yml), so BuildKit runs the
+# upgrade again instead of reusing the layer from the cache. Without it the layer stayed as long as
+# the base digest did: develop-19114ea, built on 2026-12-14, shipped the upgrade of 2026-12-12 and
+# with it CVE-2026-150246, which bookworm-security had already fixed (#225).
+ARG OS_UPGRADE_RUN=local
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 # Usuário não-root: o `node` já existe na imagem oficial (uid 1000). Rodar como root é

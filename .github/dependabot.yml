@@ -1,0 +1,7 @@
+# The Dockerfile pins node:22-slim by digest; this proposes the new digest when the tag moves.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
