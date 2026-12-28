@@ -12,6 +12,7 @@ import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64 } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * `execution` não era confiável — e é ele que decide se um payload COM SCRIPTS pode ser
@@ -58,7 +59,7 @@ describeIntegration('execution e category precisam sobreviver à republicação'
         return boss.send(n, d as object, o as object);
       },
     };
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: espiao as never,
       logger: createNoopLogger(),
@@ -72,7 +73,7 @@ describeIntegration('execution e category precisam sobreviver à republicação'
       skillId: 'cobranca',
       name: 'cobranca',
       description: 'rotina de cobranca',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h1',
       frontmatter: {},
       skillMd: '#',
@@ -101,6 +102,7 @@ describeIntegration('execution e category precisam sobreviver à republicação'
     await createUpdateSkillHandler({
       skillsStoreFor: () => skills,
       operationsStoreFor: () => createOperationsStore(db, WS),
+      archives: archivesInMemory(getPool()),
       logger: createNoopLogger(),
     })(job as never, 0);
 
@@ -121,14 +123,14 @@ describeIntegration('execution e category precisam sobreviver à republicação'
       skillId: 'cobranca',
       name: 'cobranca',
       description: 'd',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h1',
       frontmatter: {},
       skillMd: '#',
       version: '1.0.0',
       execution: 'remote',
     });
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

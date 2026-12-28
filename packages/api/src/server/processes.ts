@@ -6,7 +6,7 @@ import type PgBoss from 'pg-boss';
 
 import { type CreateAppOptions, createApp, reachable } from './app.js';
 import { type ArchiveStorage } from './archives/archive-storage.js';
-import { copyArchivesToStorage, createSkillArchives } from './archives/skill-archives.js';
+import { createSkillArchives } from './archives/skill-archives.js';
 import { createDb } from './db.js';
 import { drainEmbeddingBacklog } from './embed/embed-backlog.js';
 import { createEmbedEnqueuer, createEmbedSkillHandler, registerEmbedWorker } from './embed/embed-worker.js';
@@ -26,7 +26,7 @@ import { composeTerminalHooks, registerWorker } from './worker.js';
 
 const RECONCILER_INTERVAL_MS = 30_000;
 const COUNTER_PURGE_INTERVAL_MS = 60_000;
-const ARCHIVE_UPKEEP_INTERVAL_MS = 60_000;
+const ARCHIVE_SWEEP_INTERVAL_MS = 60_000;
 const EMBED_BACKLOG_INTERVAL_MS = 3_600_000;
 
 /**
@@ -52,8 +52,8 @@ export interface ProcessDeps {
   readonly pool: Pool;
   readonly queue: PgBoss;
   readonly logger: Logger;
-  /** The bucket of the skill archives. Absent, they stay in the database. */
-  readonly archiveStorage?: ArchiveStorage;
+  /** The bucket of the skill archives. */
+  readonly archiveStorage: ArchiveStorage;
 }
 
 export type Drainable = () => Promise<void>;
@@ -107,10 +107,10 @@ export async function startWorkers(deps: ProcessDeps): Promise<Drainable> {
 
   const webhooks = buildWebhookPipeline({ pool, queue, sender: createHttpWebhookSender(), logger });
   const embedEnqueuer = createEmbedEnqueuer({ queue, embeddingsStoreFor, logger });
-  const archives = deps.archiveStorage === undefined ? undefined : createSkillArchives(rawDb, deps.archiveStorage);
+  const archives = createSkillArchives(rawDb, deps.archiveStorage);
   const stopOperations = registerWorker({
     queue,
-    ...buildWorkerHandlers(pool, logger, composeTerminalHooks(webhooks.onTerminal, embedEnqueuer), archives),
+    ...buildWorkerHandlers(pool, archives, logger, composeTerminalHooks(webhooks.onTerminal, embedEnqueuer)),
   });
   const stopEmbeds = await registerEmbedWorker({
     queue,
@@ -145,26 +145,16 @@ export async function startWorkers(deps: ProcessDeps): Promise<Drainable> {
   // Not awaited: a long backlog must not delay the boot.
   void embedBacklog();
 
-  const shutdown = new AbortController();
   const stops = [
     stopOperations,
     stopEmbeds,
     stopDeliveries,
     stopReconciler,
     repeat('expired request counters not purged', COUNTER_PURGE_INTERVAL_MS, () => purgeExpiredCounters(rawDb)),
+    repeat('unused archives not deleted', ARCHIVE_SWEEP_INTERVAL_MS, () => archives.sweep()),
     repeatAfterSettled(embedBacklog, EMBED_BACKLOG_INTERVAL_MS),
   ];
-  if (archives !== undefined) {
-    stops.push(
-      repeat('unused archives not deleted', ARCHIVE_UPKEEP_INTERVAL_MS, () => archives.sweep()),
-      repeat('archives not copied to the storage', ARCHIVE_UPKEEP_INTERVAL_MS, async () => {
-        const copied = await copyArchivesToStorage({ db: rawDb, scopedDb, archives, logger, signal: shutdown.signal });
-        if (copied > 0) logger.info({ copied }, 'archives copied from the database to the storage');
-      }),
-    );
-  }
   return async () => {
-    shutdown.abort();
     await Promise.all(stops.map((stop) => stop()));
   };
 }

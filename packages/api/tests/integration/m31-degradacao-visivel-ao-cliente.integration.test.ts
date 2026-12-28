@@ -9,6 +9,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * Quem CONSOME a busca precisa saber que ela veio degradada.
@@ -37,7 +38,7 @@ describeIntegration('a degradação da busca é visível para quem CONSOME', () 
     await truncateAll();
     await createSkillsStore(createDb(getPool()), WS).createWithRevision({
       skillId: 'sk', name: 'sk', description: 'triagem de chamado',
-      payload: Buffer.from('z'), contentHash: 'h', frontmatter: {}, skillMd: '#', version: '1.0.0',
+      archiveKey: await storedFile(), contentHash: 'h', frontmatter: {}, skillMd: '#', version: '1.0.0',
     });
   });
   afterAll(async () => {
@@ -46,7 +47,7 @@ describeIntegration('a degradação da busca é visível para quem CONSOME', () 
   });
 
   const app = (embedder?: unknown) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),
@@ -90,7 +91,7 @@ describeIntegration('a degradação da busca é visível para quem CONSOME', () 
     //
     // Aqui a metade LEXICAL cai (executor de consulta quebrado) e a vetorial responde. Se o
     // campo fosse fixo, este caso o denunciaria.
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

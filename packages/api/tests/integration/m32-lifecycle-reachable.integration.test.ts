@@ -8,6 +8,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M32 — a rota de ciclo de vida precisa ser alcançável pelo DASHBOARD.
@@ -60,7 +61,7 @@ describeIntegration('M32 — o ciclo de vida é alcançável por credencial de w
   afterAll(closePool);
 
   const appPara = (principal: Principal) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: stubQueue,
       logger: createNoopLogger(),

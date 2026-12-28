@@ -20,7 +20,7 @@ describeIt('M9 CLI read commands E2E (T3.3 / gap #5)', () => {
   let dir: string;
 
   beforeAll(async () => {
-    reg = await startTestRegistry(PG_URI);
+    reg = await startTestRegistry(PG_URI, { s3Endpoint: process.env['LOOPSKILLS_TEST_S3_ENDPOINT'] ?? 'http://127.0.0.1:7079' });
   });
   beforeEach(async () => {
     await reg.truncate();

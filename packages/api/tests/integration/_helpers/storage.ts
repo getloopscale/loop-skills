@@ -1,7 +1,16 @@
 import { CreateBucketCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import { DEFAULT_WORKSPACE_ID } from 'loopscale-skills';
+import { type Pool } from 'pg';
 import { vi } from 'vitest';
 
 import { type ArchiveStorage, createS3ArchiveStorage } from '../../../src/server/archives/archive-storage.js';
+import { createSkillArchives, type SkillArchives } from '../../../src/server/archives/skill-archives.js';
+import { createDb } from '../../../src/server/db.js';
+
+import { getPool } from './db.js';
+import { filesInMemory } from './files-in-memory.js';
+
+export { filesInMemory };
 
 /** A server that speaks S3. The credentials are those it is started with in CI and locally. */
 const ENDPOINT = process.env['LOOPSKILLS_TEST_S3_ENDPOINT'] ?? 'http://127.0.0.1:7079';
@@ -33,3 +42,9 @@ export async function startStorage(name: string): Promise<TestStorage> {
     keys: async () => ((await s3.send(new ListObjectsV2Command({ Bucket: bucket }))).Contents ?? []).map((o) => o.Key ?? ''),
   };
 }
+
+export const archivesInMemory = (pool: Pool): SkillArchives => createSkillArchives(createDb(pool), filesInMemory);
+
+/** The key of a stored file, for a version written straight to the database. */
+export const storedFile = (workspaceId: string = DEFAULT_WORKSPACE_ID): Promise<string> =>
+  archivesInMemory(getPool()).upload(workspaceId, Buffer.from('zip'), 'not checked here');

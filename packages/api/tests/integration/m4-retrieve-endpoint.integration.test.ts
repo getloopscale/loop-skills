@@ -10,6 +10,7 @@ import { type AppEnv } from '../../src/server/principal-context.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 async function seed(skillId: string, name: string, description: string, body: string): Promise<void> {
   const revisionId = `rev_${createId()}`;
@@ -51,7 +52,7 @@ describeIntegration('M4 GET /v1/skills:retrieve endpoint + metric (T3.3/T3.4)', 
   beforeEach(async () => {
     await truncateAll();
     logs.length = 0;
-    app = createApp({ pool: getPool(), queue: stubQueue, logger: capturingLogger(logs), embedder: createStubEmbedder() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: stubQueue, logger: capturingLogger(logs), embedder: createStubEmbedder() });
   });
   afterAll(closePool);
 

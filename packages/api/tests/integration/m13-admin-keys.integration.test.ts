@@ -12,6 +12,7 @@ import { createMembersStore } from '../../src/server/store/members-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M13 DoD #4 — anti-escalation na CUNHAGEM, que é onde o privilégio nasce (ADR 0007).
@@ -33,7 +34,7 @@ describeIntegration('M13 — cunhagem de chaves e anti-escalation', () => {
   let boss: Awaited<ReturnType<typeof startBoss>>;
 
   const appAs = (userId: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

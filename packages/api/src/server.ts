@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   }
 
   const archiveStorage = archiveStorageFromEnv(env);
-  const deps = { pool, queue, logger, ...(archiveStorage !== undefined ? { archiveStorage } : {}) };
+  const deps = { pool, queue, logger, archiveStorage };
   const stopTasks: Drainable = runsWorkers ? await startWorkers(deps) : () => Promise.resolve();
 
   let stopHttp: Drainable;

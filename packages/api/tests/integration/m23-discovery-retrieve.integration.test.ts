@@ -6,6 +6,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { storedFile } from './_helpers/storage.js';
 
 /**
  * M23 — a DESCOBERTA devolve o que o agente precisa para decidir sem baixar nada.
@@ -28,7 +29,7 @@ describeIntegration('M23 — descoberta com categoria e modo de execução', () 
       skillId,
       name: skillId,
       description: texto,
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: `h-${skillId}`,
       frontmatter: { name: skillId, description: texto },
       skillMd: `# ${skillId}\n\n${texto}`,
@@ -76,7 +77,7 @@ describeIntegration('M23 — descoberta com categoria e modo de execução', () 
     const outro = createSkillsStore(createDb(getPool()), 'ws_alheio');
     await outro.createWithRevision({
       skillId: 'alheia', name: 'alheia', description: 'atendimento',
-      payload: Buffer.from('z'), contentHash: 'h2',
+      archiveKey: await storedFile(), contentHash: 'h2',
       frontmatter: { name: 'alheia', description: 'atendimento' }, skillMd: '# alheia',
       category: 'Sales',
     });

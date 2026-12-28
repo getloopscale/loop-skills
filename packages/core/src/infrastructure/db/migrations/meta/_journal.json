@@ -183,6 +183,13 @@
       "when": 1785944000010,
       "tag": "0025_publisher_salt",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1785944000011,
+      "tag": "0026_archives_only_in_the_bucket",
+      "breakpoints": true
     }
   ]
 }

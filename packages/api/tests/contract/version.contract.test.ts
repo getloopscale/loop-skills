@@ -4,12 +4,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
 import { createNoopLogger } from '../../src/server/logger.js';
+import { filesInMemory } from '../integration/_helpers/files-in-memory.js';
 
 const fakePool = {} as unknown as Pool;
 const fakeQueue = {} as unknown as PgBoss;
 
 function app() {
-  return createApp({ pool: fakePool, queue: fakeQueue, logger: createNoopLogger() });
+  return createApp({ archiveStorage: filesInMemory, pool: fakePool, queue: fakeQueue, logger: createNoopLogger() });
 }
 
 const ENV_KEYS = ['LOOPSKILLS_VERSION', 'LOOPSKILLS_GIT_SHA', 'LOOPSKILLS_BUILD_TIME'] as const;

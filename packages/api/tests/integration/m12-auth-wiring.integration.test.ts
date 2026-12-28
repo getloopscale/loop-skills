@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M12 — o WIRING, que é o que separa "o auth existe" de "as rotas estão protegidas".
@@ -47,7 +48,7 @@ describeIntegration('M12 — auth ligado às rotas reais', () => {
   };
 
   const appAuthed = () =>
-    createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1, authVerifier: verifier });
+    createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1, authVerifier: verifier });
 
   it('sem credencial: rota real devolve 401 (a porta está fechada)', async () => {
     const res = await appAuthed().request('/v1/skills');
@@ -83,7 +84,7 @@ describeIntegration('M12 — auth ligado às rotas reais', () => {
   });
 
   it('SEM authVerifier o bridge legado permanece — instalação existente não quebra', async () => {
-    const app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
+    const app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
     const res = await app.request('/v1/skills');
     expect(res.status).toBe(200);
   });

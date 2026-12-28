@@ -59,8 +59,8 @@ export interface WorkerDeps {
    */
   readonly skillsStoreFor: (workspaceId: string) => SkillsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
-  /** The bucket of the skill archives. Absent, the zip comes in the job. */
-  readonly archives?: SkillArchives;
+  /** The bucket of the skill archives. */
+  readonly archives: SkillArchives;
   readonly logger: Logger;
   readonly onTerminal?: OnOperationTerminal;
 }
@@ -160,28 +160,21 @@ async function runOperationJobInScope(
 }
 
 /**
- * The zip of a job and its key in the bucket. A job enqueued before the bucket was configured
- * brings the zip itself, which is uploaded here.
- *
- * The zip is written to the database too until the release that drops the column, so the
- * previous version can still serve every skill if this one is rolled back.
+ * The key of a job's file, once its content is checked. A job enqueued by a version that ran
+ * without a bucket brings the zip itself, which is uploaded here.
  */
-async function archiveOf(
+async function archiveKeyOf(
   deps: WorkerDeps,
   workspaceId: string,
   data: { readonly archive_key?: string; readonly payload_b64?: string },
   contentHash: string,
-): Promise<{ payload: Buffer; archiveKey?: string }> {
+): Promise<string> {
   if (data.archive_key !== undefined) {
-    if (deps.archives === undefined) {
-      throw new Error('the job refers to a file in the bucket, and this worker has none configured (LOOPSKILLS_S3_BUCKET)');
-    }
-    return { payload: await deps.archives.read(data.archive_key, contentHash), archiveKey: data.archive_key };
+    await deps.archives.verify(data.archive_key, contentHash);
+    return data.archive_key;
   }
   if (data.payload_b64 === undefined) throw new NonRetriableOperationError('missing_archive', 'the job carries no skill archive');
-  const payload = Buffer.from(data.payload_b64, 'base64');
-  if (deps.archives === undefined) return { payload };
-  return { payload, archiveKey: await deps.archives.upload(workspaceId, payload, contentHash) };
+  return deps.archives.upload(workspaceId, Buffer.from(data.payload_b64, 'base64'), contentHash);
 }
 
 export function createCreateSkillHandler(
@@ -196,7 +189,7 @@ export function createCreateSkillHandler(
         ...(data.category !== undefined ? { category: data.category } : {}),
         ...(data.execution !== undefined ? { execution: data.execution } : {}),
         ...(data.version !== undefined ? { version: data.version } : {}),
-        ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
+        archiveKey: await archiveKeyOf(deps, jobWorkspace(data), data, data.content_hash),
         contentHash: data.content_hash,
         frontmatter: data.frontmatter,
         skillMd: data.skill_md,
@@ -230,7 +223,7 @@ export function createUpdateSkillHandler(
         data.frontmatter !== undefined
       ) {
         await deps.skillsStoreFor(jobWorkspace(data)).addRevision(data.skill_id, {
-          ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
+          archiveKey: await archiveKeyOf(deps, jobWorkspace(data), data, data.content_hash),
           contentHash: data.content_hash,
           frontmatter: data.frontmatter,
           skillMd: data.skill_md ?? '',

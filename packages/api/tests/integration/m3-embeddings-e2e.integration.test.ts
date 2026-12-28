@@ -17,6 +17,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const toSql = (v: number[]): string => `[${v.join(',')}]`;
@@ -72,7 +73,7 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
     boss = await startBoss({ schema: 'pgboss_m3_embeddings_e2e' });
     const embeddingsStore = createEmbeddingsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const embedEnqueuer = createEmbedEnqueuer({ queue: boss, embeddingsStoreFor: () => embeddingsStore, logger: createNoopLogger() });
-    const h = buildWorkerHandlers(getPool(), createNoopLogger(), embedEnqueuer);
+    const h = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), createNoopLogger(), embedEnqueuer);
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerEmbedWorker({ queue: boss, db: createDb(getPool()), pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: proxyEmbedder, logger: createNoopLogger() }), logger: createNoopLogger() });
   });
@@ -86,7 +87,7 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
   });
 
   it('creating a skill produces a queryable embedding (stub provider)', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const opId = await postSkill(app, 'e2e-embed');
     expect(await pollOp(app, opId, 'ACTIVE')).toBe('ACTIVE');
 
@@ -104,7 +105,7 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
     // Stand-in for "another provider": same port, distinct provider/model tag —
     // the worker + port code path is identical; only the injected embedder differs.
     holder.current = { ...createStubEmbedder(), provider: 'openai', model: 'swapped-model' };
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const opId = await postSkill(app, 'e2e-swap');
     expect(await pollOp(app, opId, 'ACTIVE')).toBe('ACTIVE');
 
@@ -137,7 +138,7 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
   });
 
   it('updating a skill produces a NEW embedding for the new revision (reindex on update)', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     const opId = await postSkill(app, 'e2e-update');
     expect(await pollOp(app, opId, 'ACTIVE')).toBe('ACTIVE');
     await waitForEmbedding('e2e-update');
@@ -166,7 +167,7 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
   });
 
   it('ranks the matching skill first among several (cosine ordering is real)', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger() });
     for (const id of ['rank-a', 'rank-b', 'rank-c']) {
       const op = await postSkill(app, id);
       expect(await pollOp(app, op, 'ACTIVE')).toBe('ACTIVE');

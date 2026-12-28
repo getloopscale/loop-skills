@@ -8,6 +8,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 // adicionar `adm-zip` seria dependência redundante com o `yazl` que o projeto já declara.
 import { buildZipBase64, skillMd } from '../integration/_helpers/zip.js';
 import { UPDATE_MASK_FIELDS as UPDATE_MASK_FIELDS_ESPERADOS } from '../../src/server/handlers/skills.js';
+import { filesInMemory } from '../integration/_helpers/files-in-memory.js';
 
 /**
  * M30 — `POST /v1/skills:validate` valida SEM publicar.
@@ -27,7 +28,7 @@ function appComContador() {
     },
   } as unknown as PgBoss;
   return {
-    app: createApp({ pool: fakePool, queue, logger: createNoopLogger() }),
+    app: createApp({ archiveStorage: filesInMemory, pool: fakePool, queue, logger: createNoopLogger() }),
     enfileirados: () => enfileirados,
   };
 }

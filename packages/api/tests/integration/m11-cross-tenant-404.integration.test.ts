@@ -8,6 +8,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M11 DoD #4 — "Acesso cross-tenant devolve **404** em todas as rotas por id — incluindo
@@ -52,7 +53,7 @@ describeIntegration('M11 — cross-tenant devolve 404 em toda rota por id (DoD #
   let endpointId = '';
 
   const appAs = (workspaceId: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

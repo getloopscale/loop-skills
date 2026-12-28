@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M35 — o CONTRATO HTTP de tokens e adoção, não o store.
@@ -39,7 +40,7 @@ describeIntegration('M35 — contrato HTTP de tokens e adoção', () => {
   };
 
   const app = () =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),
@@ -154,7 +155,7 @@ describeIntegration('M35 — a listagem de bundles carrega a data de criação',
   });
 
   it('GET /v1/bundles devolve create_time — sem ele a coluna da tela é sempre "—"', async () => {
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

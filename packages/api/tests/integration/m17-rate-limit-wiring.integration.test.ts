@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M17 DoD #2 — o rate limit LIGADO, nos dois caminhos de resolução de principal.
@@ -35,7 +36,7 @@ describeIntegration('M17 — rate limit ligado ao app', () => {
   const base = { pool: getPool(), logger: createNoopLogger(), reservationHours: 1 };
 
   it('CAMINHO LEGADO (sem authVerifier): o limite vale e devolve 429 + Retry-After', async () => {
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       ...base,
       queue: boss,
       rateLimit: { read: 2, write: 1, windowMs: 60_000 },
@@ -52,7 +53,7 @@ describeIntegration('M17 — rate limit ligado ao app', () => {
       resolvePrincipal: (t: string) =>
         Promise.resolve(t === 'tok' ? principal : t === 'tok2' ? { ...principal, userId: 'outro' } : null),
     };
-    const app = createApp({
+    const app = createApp({ archiveStorage: filesInMemory,
       ...base,
       queue: boss,
       authVerifier: verifier,
@@ -70,14 +71,14 @@ describeIntegration('M17 — rate limit ligado ao app', () => {
     // Se o limiter contasse requisições não autenticadas, um atacante sem credencial
     // esgotaria o orçamento de um principal que ele nem sabe qual é.
     const verifier: AuthVerifier = { resolvePrincipal: () => Promise.resolve(null) };
-    const app = createApp({ ...base, queue: boss, authVerifier: verifier, rateLimit: { read: 1, write: 1, windowMs: 60_000 } });
+    const app = createApp({ archiveStorage: filesInMemory, ...base, queue: boss, authVerifier: verifier, rateLimit: { read: 1, write: 1, windowMs: 60_000 } });
     for (let i = 0; i < 5; i += 1) {
       expect((await app.request('/v1/skills')).status).toBe(401);
     }
   });
 
   it('rate limit AUSENTE = desligado (padrão) — não derruba quem não configurou', async () => {
-    const app = createApp({ ...base, queue: boss });
+    const app = createApp({ archiveStorage: filesInMemory, ...base, queue: boss });
     for (let i = 0; i < 5; i += 1) {
       expect((await app.request('/v1/skills')).status).toBe(200);
     }
@@ -87,7 +88,7 @@ describeIntegration('M17 — rate limit ligado ao app', () => {
     // Elas são registradas antes de qualquer middleware. Um painel de status que apanhasse
     // do rate limit reportaria o serviço como fora do ar — a mesma classe de mentira que o
     // painel existe para combater.
-    const app = createApp({ ...base, queue: boss, rateLimit: { read: 1, write: 1, windowMs: 60_000 } });
+    const app = createApp({ archiveStorage: filesInMemory, ...base, queue: boss, rateLimit: { read: 1, write: 1, windowMs: 60_000 } });
     for (let i = 0; i < 5; i += 1) {
       expect((await app.request('/v1/health')).status).toBe(200);
       expect((await app.request('/v1/version')).status).toBe(200);

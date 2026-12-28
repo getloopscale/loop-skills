@@ -22,7 +22,7 @@ describeIt('M5 CLI E2E: validate → publish → retrieve (T4.1)', () => {
   let dir: string;
 
   beforeAll(async () => {
-    reg = await startTestRegistry(PG_URI);
+    reg = await startTestRegistry(PG_URI, { s3Endpoint: process.env['LOOPSKILLS_TEST_S3_ENDPOINT'] ?? 'http://127.0.0.1:7079' });
   });
   beforeEach(async () => {
     await reg.truncate();
@@ -108,7 +108,7 @@ describeIt('M26 DoD #4 — publicar → INSTALAR → o arquivo executável no ru
   let projeto: string;
 
   beforeAll(async () => {
-    reg = await startTestRegistry(PG_URI);
+    reg = await startTestRegistry(PG_URI, { s3Endpoint: process.env['LOOPSKILLS_TEST_S3_ENDPOINT'] ?? 'http://127.0.0.1:7079' });
   });
   beforeEach(async () => {
     await reg.truncate();
@@ -138,8 +138,8 @@ describeIt('M26 DoD #4 — publicar → INSTALAR → o arquivo executável no ru
     expect(await runValidate(origem, { validation, out })).toBe(0);
     expect(
       await runPublish(
-        { command: 'publish', path: origem, registry: 'http://local', skillId: 'triagem' },
-        { validation, out, fetch: reg.fetch },
+        { command: 'publish', path: origem, registry: reg.url, skillId: 'triagem' },
+        { validation, out, fetch: globalThis.fetch },
       ),
       linhas.join('\n'),
     ).toBe(0);
@@ -147,7 +147,7 @@ describeIt('M26 DoD #4 — publicar → INSTALAR → o arquivo executável no ru
     const opId = linhas.join('\n').match(/operation (op_\w+)/)?.[1];
     let state = 'CREATING';
     for (let i = 0; i < 200 && state !== 'ACTIVE' && state !== 'FAILED'; i++) {
-      state = ((await (await reg.fetch(`http://local/v1/operations/${opId!}`)).json()) as { state: string }).state;
+      state = ((await (await fetch(`${reg.url}/v1/operations/${opId!}`)).json()) as { state: string }).state;
       if (state === 'CREATING' || state === 'UPDATING') await sleep(50);
     }
     expect(state).toBe('ACTIVE');
@@ -156,8 +156,8 @@ describeIt('M26 DoD #4 — publicar → INSTALAR → o arquivo executável no ru
     expect(
       await runInstall('triagem', {
         out,
-        fetch: reg.fetch,
-        registry: 'http://local',
+        fetch: globalThis.fetch,
+        registry: reg.url,
         extract: extractZipTo,
         skillsDir,
         runtime: 'loopzero',

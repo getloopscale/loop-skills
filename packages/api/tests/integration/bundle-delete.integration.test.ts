@@ -9,6 +9,7 @@ import { createBundlesStore } from '../../src/server/store/bundles-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 // DELETE /v1/bundles/:bundleId removes the bundle, its items and its distribution tokens (#215).
 describeIntegration('DELETE /v1/bundles/:bundleId', () => {
@@ -24,7 +25,7 @@ describeIntegration('DELETE /v1/bundles/:bundleId', () => {
   });
 
   const app = (workspaceId = 'ws_pub', scopes: Principal['scopes'] = ['skills:publish']) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

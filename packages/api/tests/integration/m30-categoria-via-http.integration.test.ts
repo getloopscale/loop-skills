@@ -9,6 +9,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * O filtro por categoria, pela ROTA — não pelo retriever isolado.
@@ -33,7 +34,7 @@ describeIntegration('filtro por categoria pela rota, na estratégia padrão', ()
         skillId: id,
         name: id,
         description: 'como fechar com o cliente de forma consultiva',
-        payload: Buffer.from('z'),
+        archiveKey: await storedFile(),
         contentHash: `h-${id}`,
         frontmatter: {},
         skillMd: '# fechar',
@@ -49,7 +50,7 @@ describeIntegration('filtro por categoria pela rota, na estratégia padrão', ()
   });
 
   const app = () =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

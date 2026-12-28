@@ -5,6 +5,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { storedFile } from './_helpers/storage.js';
 
 /**
  * M31 — a listagem distingue PUBLICADA de ACHÁVEL.
@@ -39,7 +40,7 @@ describeIntegration('listagem: publicada não é o mesmo que achável (M31)', ()
       skillId: 'sem-embedding',
       name: 'sem-embedding',
       description: 'publicada, porém invisível à busca semântica',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h1',
       frontmatter: {},
       skillMd: '# corpo',
@@ -59,7 +60,7 @@ describeIntegration('listagem: publicada não é o mesmo que achável (M31)', ()
       skillId: 'com-visibilidade',
       name: 'com-visibilidade',
       description: 'qualquer',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h2',
       frontmatter: {},
       skillMd: '# corpo',

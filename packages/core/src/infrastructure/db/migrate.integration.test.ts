@@ -49,6 +49,8 @@ function migrationsUntil(last: string, extra: Record<string, string> = {}): stri
 }
 /** The last migration of 0.19.0. */
 const PREVIOUS_RELEASE = '0018';
+/** The last migration of 0.20.0, the release that copies the archives to the bucket. */
+const COPYING_RELEASE = '0025';
 
 describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
   const admin = new Pool({ connectionString: uri });
@@ -196,6 +198,7 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
     await recreateProbeDb();
     const p = new Pool({ connectionString: probeUri() });
     const folder = migrationsUntil(PREVIOUS_RELEASE);
+    const next = migrationsUntil(COPYING_RELEASE);
     const owner = 'migrate_probe_owner';
     let plain: Pool | undefined;
     try {
@@ -226,7 +229,7 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
         END $$`);
       plain = new Pool({ connectionString: probeUri(), options: `-c role=${owner}` });
 
-      await runMigrations(plain);
+      await runMigrations(plain, next);
 
       const idsOf = async (query: string): Promise<unknown[]> => (await p.query<{ id: string }>(query)).rows.map((r) => r.id);
       expect(await idsOf('SELECT revision_id AS id FROM embedding_backlog')).toEqual(['r3']);
@@ -235,8 +238,13 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
       expect(await idsOf('SELECT skill_id AS id FROM embeddings WHERE in_public_catalog')).toEqual(['public']);
       expect(await idsOf("SELECT policyname AS id FROM pg_policies WHERE policyname LIKE '%migration%'")).toEqual([]);
       expect((await plain.query('SELECT 1 FROM skills')).rows, 'the owner is still bound afterwards').toEqual([]);
+
+      // An archive that is only in the database would be out of reach from the next release on.
+      await expect(runMigrations(plain)).rejects.toThrow('3 skill versions are not in the bucket yet');
+      await p.query('DELETE FROM archive_backlog');
+      await expect(runMigrations(plain)).resolves.toBeUndefined();
     } finally {
-      rmSync(folder, { recursive: true });
+      for (const copy of [folder, next]) rmSync(copy, { recursive: true });
       await plain?.end();
       await p.query(`REASSIGN OWNED BY ${owner} TO CURRENT_USER`).catch(() => undefined);
       await p.query(`DROP OWNED BY ${owner}`).catch(() => undefined);
@@ -278,6 +286,7 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
     await recreateProbeDb();
     const p = new Pool({ connectionString: probeUri() });
     const folder = migrationsUntil('0023');
+    const next = migrationsUntil(COPYING_RELEASE);
     try {
       await runMigrations(p, folder);
       await p.query(`
@@ -289,7 +298,7 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
           SELECT skill_id, workspace_id, latest_revision_id, skill_id, 'stub', 'stub', 1536,
                  (SELECT array_agg(random())::vector FROM generate_series(1, 1536) WHERE skill_id IS NOT NULL) FROM skills;
       `);
-      const upgrade = runMigrations(p);
+      const upgrade = runMigrations(p, next);
       for (;;) {
         const { rows } = await p.query("SELECT 1 FROM pg_trigger WHERE tgname = 'skills_mark_public_embeddings'");
         if (rows.length > 0) break;
@@ -303,6 +312,7 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
       expect(rows).toEqual([{ visibility: 'private', marked: false, n: 200 }, { visibility: 'public', marked: true, n: 200 }]);
     } finally {
       rmSync(folder, { recursive: true });
+      rmSync(next, { recursive: true });
       await p.end();
     }
   }, 120_000);

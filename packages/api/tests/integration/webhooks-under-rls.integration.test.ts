@@ -14,6 +14,7 @@ import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 /**
  * Webhooks of a real workspace, end to end, under a role that row-level security binds.
@@ -73,10 +74,10 @@ describeIntegration('webhooks of a non-default workspace under row-level securit
     boss = await startBoss();
     sender = new RecordingSender();
     webhooks = buildWebhookPipeline({ pool, queue: boss, sender, logger: createNoopLogger() });
-    const handlers = buildWorkerHandlers(pool, createNoopLogger(), webhooks.onTerminal);
+    const handlers = buildWorkerHandlers(pool, archivesInMemory(pool), createNoopLogger(), webhooks.onTerminal);
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
     await registerWebhookWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, deliveryHandler: webhooks.deliveryHandler, dlqHandler: webhooks.dlqHandler });
-    app = createApp({
+    app = createApp({ archiveStorage: filesInMemory,
       pool,
       queue: boss,
       logger: createNoopLogger(),
