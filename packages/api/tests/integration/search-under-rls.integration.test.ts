@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { createId } from '@paralleldrive/cuid2';
 import { createStubEmbedder, type Principal, stubEmbed, tenantScopedPool } from 'loopscale-skills';
 import { type Pool } from 'pg';
@@ -218,6 +220,15 @@ describeIntegration('search under row-level security', () => {
     await getPool().query("UPDATE skills SET latest_revision_id = (SELECT revision_id FROM embeddings)");
     await getPool().query('UPDATE skills SET deleted_at = now()');
     expect(await vectorsSeen()).toBe(0);
+  });
+
+  it('the publisher id does not confirm a guess of the workspace name', async () => {
+    await seed(OTHER, 'theirs', 'public');
+    const [found] = await search('keyword');
+
+    const digest = createHash('sha256').update(OTHER).digest('hex');
+    expect(found?.publisher).toMatch(/^pub_[0-9a-f]{32}$/);
+    expect(found?.publisher).not.toBe(`pub_${digest.slice(0, 32)}`);
   });
 
   it('serves the instructions of the publisher asked for, never of another with the same id', async () => {

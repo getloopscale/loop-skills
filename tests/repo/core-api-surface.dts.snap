@@ -746,8 +746,8 @@ export declare class ParamBuilder {
 
 // ==== domain/retrievers/publisher.d.ts ====
 /**
- * SQL for the public id of the workspace that published a skill. A digest, so the catalogue does
- * not show the workspace ids of customers. `workspaceColumn` is a column name, never user input.
+ * SQL for the public id of the workspace that published a skill. A salted digest, so the
+ * catalogue neither shows the workspace ids of customers nor confirms a guess of one. `workspaceColumn` is a column name, never user input.
  */
 export declare function publisherSql(workspaceColumn: string): string;
 

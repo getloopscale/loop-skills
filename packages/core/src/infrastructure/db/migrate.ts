@@ -10,7 +10,7 @@ import type { Pool, PoolClient } from 'pg';
  * todo processo que migra este banco — é o que faz duas réplicas competirem pelo mesmo lock
  * em vez de cada uma pegar o seu e as duas passarem.
  */
-const MIGRATION_LOCK_ID = 4_872_120;
+const MIGRATION_LOCK_ID = 4_872_121;
 /**
  * The lock of 0.19.0 and earlier, which wait for it inside a statement. An index build waits for
  * that statement, so holding this lock meanwhile would end in a deadlock.
