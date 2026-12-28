@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Published skills get their vector again, so semantic search finds them. The embed worker read the database without naming a workspace and every job failed, while `hybrid` search kept answering from keywords only. Skills published since 0.16.0 without a vector are embedded when the server starts after the upgrade. (#229)
+- Search and `GET /v1/skills/{id}/instructions` find public skills of other workspaces. Row-level security hid them, so the public catalog was always empty for a deployment whose database role is not a superuser. Other workspaces can read the current revision only, and cannot change it. (#230)
+
 ### Security
 
 - The image takes Debian's fix for CVE-2026-150246 in `login` and `passwd`: every publish run now upgrades the Debian packages again instead of reusing the upgrade layer from the build cache, and the `node:22-slim` base is pinned by digest (#225).

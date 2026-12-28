@@ -134,6 +134,20 @@
       "when": 1785944000003,
       "tag": "0018_webhook_workspaces_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1785944000004,
+      "tag": "0019_public_catalog_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1785944000005,
+      "tag": "0020_embedding_backlog",
+      "breakpoints": true
     }
   ]
 }

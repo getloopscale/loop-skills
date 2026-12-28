@@ -1,5 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
-import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopscale-skills';
+import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider, withWorkspaceScope } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';
@@ -36,31 +36,41 @@ export type EmbedSkillHandler = (data: EmbedSkillJobData) => Promise<void>;
  * or has no revision is a no-op (nothing to index).
  */
 export function createEmbedSkillHandler(deps: EmbedWorkerDeps): EmbedSkillHandler {
-  return async (data) => {
-    // O inquilino vem do JOB, não de um contexto — o worker roda fora da requisição.
-    // Ausente = job enfileirado antes do M11, que pertence à ponte legada.
-    const store = deps.embeddingsStoreFor(data.workspaceId ?? DEFAULT_WORKSPACE_ID);
-    const source = await store.getEmbedSourceByRevision(data.revision_id);
-    if (source === undefined) {
-      return; // revision/skill gone / soft-deleted — nothing to embed
-    }
-    const vector = await deps.embedder.embed(embedSourceText(source));
-    assertEmbeddingDim(vector); // fail-fast: a provider that diverges throws, no write
-
-    await store.upsert({
-      id: `emb_${createId()}`,
-      revisionId: source.revisionId,
-      skillId: source.skillId,
-      provider: deps.embedder.provider,
-      model: deps.embedder.model,
-      dimensions: vector.length,
-      vector,
-    });
-    deps.logger.info(
-      { skill_id: data.skill_id, revision_id: source.revisionId, provider: deps.embedder.provider },
-      'skill embedded',
-    );
+  // The workspace comes from the job: a worker has no request to take it from, and the
+  // scoped pool refuses any statement outside a scope. A job without one was enqueued
+  // before jobs carried it and belongs to the legacy workspace.
+  return (data) => {
+    const workspaceId = data.workspaceId ?? DEFAULT_WORKSPACE_ID;
+    return withWorkspaceScope(workspaceId, () => embedRevision(deps, workspaceId, data));
   };
+}
+
+async function embedRevision(
+  deps: EmbedWorkerDeps,
+  workspaceId: string,
+  data: EmbedSkillJobData,
+): Promise<void> {
+  const store = deps.embeddingsStoreFor(workspaceId);
+  const source = await store.getEmbedSourceByRevision(data.revision_id);
+  if (source === undefined) {
+    return; // revision/skill gone / soft-deleted — nothing to embed
+  }
+  const vector = await deps.embedder.embed(embedSourceText(source));
+  assertEmbeddingDim(vector); // fail-fast: a provider that diverges throws, no write
+
+  await store.upsert({
+    id: `emb_${createId()}`,
+    revisionId: source.revisionId,
+    skillId: source.skillId,
+    provider: deps.embedder.provider,
+    model: deps.embedder.model,
+    dimensions: vector.length,
+    vector,
+  });
+  deps.logger.info(
+    { skill_id: data.skill_id, revision_id: source.revisionId, provider: deps.embedder.provider },
+    'skill embedded',
+  );
 }
 
 /**
