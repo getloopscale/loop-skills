@@ -7,6 +7,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * A adoção é dado do PUBLISHER e deve exigir o escopo do publisher.
@@ -34,7 +35,7 @@ describeIntegration('M35 — escopo da adoção', () => {
 
   const comEscopos = (scopes: string[]) => {
     const principal: Principal = { workspaceId: 'ws_pub', userId: 'u', role: 'admin', scopes };
-    return createApp({
+    return createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

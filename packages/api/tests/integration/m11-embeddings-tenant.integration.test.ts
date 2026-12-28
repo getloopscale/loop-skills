@@ -7,6 +7,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { storedFile } from './_helpers/storage.js';
 
 /**
  * REGRESSÃO — o store de embeddings ignorava o inquilino em dois pontos.
@@ -38,7 +39,7 @@ const semear = async (ws: string, texto: string) => {
     skillId: COLIDIDO,
     name: `nome-de-${ws}`,
     description: texto,
-    payload: Buffer.from(`zip-${ws}`),
+    archiveKey: await storedFile(),
     contentHash: `hash-${ws}`,
     frontmatter: { name: `nome-de-${ws}`, description: texto },
     skillMd: `# ${ws}\n\n${texto}`,

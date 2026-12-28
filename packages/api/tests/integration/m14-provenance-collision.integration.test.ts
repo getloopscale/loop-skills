@@ -9,6 +9,7 @@ import { createMembersStore } from '../../src/server/store/members-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * REGRESSÃO — `GET /v1/skills/:id/provenance` sob colisão de `skill_id` entre inquilinos.
@@ -47,7 +48,7 @@ describeIntegration('M14 — proveniência sob colisão de skill_id entre inquil
   let boss: Awaited<ReturnType<typeof startBoss>>;
 
   const appAs = (userId: string, ws: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

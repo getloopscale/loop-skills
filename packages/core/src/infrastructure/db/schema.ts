@@ -165,7 +165,8 @@ export const skillRevisions = pgTable(
     // M11 — o inquilino dono da revisão. A revisão pertence à skill, e a skill ao workspace.
     workspaceId: text('workspace_id').notNull().default(DEFAULT_WORKSPACE_ID),
     skillId: text('skill_id').notNull(),
-    payload: bytea('payload').notNull(),
+    /** The zip, in versions published up to 0.20.0. Nothing reads or writes it, and the next release drops it. */
+    payload: bytea('payload'),
     contentHash: text('content_hash').notNull(),
     /** Key of the zip in the bucket (migration 0023). Null while it is only in `payload`. */
     archiveKey: text('archive_key'),
@@ -354,14 +355,6 @@ export const storedArchives = pgTable('stored_archives', {
   workspaceId: text('workspace_id').notNull(),
   deleteAfter: timestamp('delete_after', { withTimezone: true }),
   deleting: boolean('deleting').notNull().default(false),
-});
-
-/** Versions whose archive is not in the bucket yet (migration 0023). */
-export const archiveBacklog = pgTable('archive_backlog', {
-  revisionId: text('revision_id').primaryKey(),
-  workspaceId: text('workspace_id').notNull(),
-  /** When a worker took it. */
-  claimedAt: timestamp('claimed_at', { withTimezone: true }),
 });
 
 /** Requests counted per principal or token in the current window (migration 0021). */

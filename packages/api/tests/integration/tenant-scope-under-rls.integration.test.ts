@@ -12,6 +12,7 @@ import { closePool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 /**
  * The catalogue, written and read through the HTTP surface, by a database role that
@@ -55,9 +56,9 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
     expect(rows[0]?.bypasses, 'the connection must be bound by RLS or this file proves nothing').toBe(false);
 
     boss = await startBoss();
-    const handlers = buildWorkerHandlers(pool, createNoopLogger());
+    const handlers = buildWorkerHandlers(pool, archivesInMemory(pool), createNoopLogger());
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
-    app = createApp({
+    app = createApp({ archiveStorage: filesInMemory,
       pool,
       queue: boss,
       logger: createNoopLogger(),

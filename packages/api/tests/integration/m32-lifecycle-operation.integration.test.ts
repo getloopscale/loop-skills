@@ -12,6 +12,7 @@ import { createMembersStore } from '../../src/server/store/members-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M32 — `PUT /v1/skills/:id/lifecycle`, a operação de curadoria.
@@ -62,7 +63,7 @@ describeIntegration('M32 — PUT /v1/skills/:id/lifecycle', () => {
     logs.length = 0;
     await getPool().query("INSERT INTO users (user_id, email) VALUES ('u_admin','a@p.dev')");
     await createMembersStore(createDb(getPool()), WS).upsert('u_admin', 'admin');
-    app = createApp({
+    app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: stubQueue,
       logger: capturingLogger,
@@ -183,7 +184,7 @@ describeIntegration('M32 — PUT /v1/skills/:id/lifecycle', () => {
   it('sem papel de admin, a rota nega — a autorização é de fato exercitada', async () => {
     // A suíte inteira roda como admin, então nada provava que a exigência de papel funciona.
     // Um gate que nunca é exercitado no caminho de negação é um gate não testado.
-    const semPapel = createApp({
+    const semPapel = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: stubQueue,
       logger: capturingLogger,

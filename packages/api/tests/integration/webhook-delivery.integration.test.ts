@@ -27,6 +27,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -127,7 +128,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     sender = new StubSender();
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
-    const h = buildWorkerHandlers(getPool(), createNoopLogger(), enqueuer);
+    const h = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), createNoopLogger(), enqueuer);
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
@@ -147,7 +148,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
   });
 
   it('delivers a signed webhook on skill.created (happy path)', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
     const ep = await createEndpoint(app, ['skill.created']);
     const opId = await postSkill(app, 'wh-ok');
     expect(await pollOpState(app, opId, 'ACTIVE')).toBe('ACTIVE');
@@ -173,7 +174,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
 
   it('marks a 4xx response as a non-retriable failure (single attempt, no retry)', async () => {
     sender.responder = () => 400;
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
     await createEndpoint(app, ['skill.created']);
     const opId = await postSkill(app, 'wh-4xx');
     expect(await pollOpState(app, opId, 'ACTIVE')).toBe('ACTIVE');
@@ -190,7 +191,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
 
   it('retries on 5xx then delivers when the endpoint recovers', async () => {
     sender.responder = (i) => (i === 0 ? 503 : 204); // first attempt 5xx, then success
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
     await createEndpoint(app, ['skill.created']);
     const opId = await postSkill(app, 'wh-5xx');
     expect(await pollOpState(app, opId, 'ACTIVE')).toBe('ACTIVE');
@@ -222,7 +223,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
 
   it('retries on a transient network error then delivers', async () => {
     sender.responder = (i) => (i === 0 ? 'throw' : 204); // first attempt errors, then succeeds
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
     await createEndpoint(app, ['skill.created']);
     const opId = await postSkill(app, 'wh-neterr');
     expect(await pollOpState(app, opId, 'ACTIVE')).toBe('ACTIVE');
@@ -234,7 +235,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
   });
 
   it('does NOT deliver to an endpoint whose event-type filter excludes the event', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), dnsResolver: publicResolver });
     await createEndpoint(app, ['skill.deleted']); // subscribed only to deletes
     const opId = await postSkill(app, 'wh-filtered'); // emits skill.created
     expect(await pollOpState(app, opId, 'ACTIVE')).toBe('ACTIVE');

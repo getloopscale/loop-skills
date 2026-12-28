@@ -16,6 +16,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -59,7 +60,7 @@ describeIntegration('M4 E2E: index via POST → retrieve hybrid scored (T4.3)', 
     boss = await startBoss();
     const embeddingsStore = createEmbeddingsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const embedEnqueuer = createEmbedEnqueuer({ queue: boss, embeddingsStoreFor: () => embeddingsStore, logger: createNoopLogger() });
-    const h = buildWorkerHandlers(getPool(), createNoopLogger(), embedEnqueuer);
+    const h = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), createNoopLogger(), embedEnqueuer);
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerEmbedWorker({ queue: boss, db: createDb(getPool()), pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: createStubEmbedder(), logger: createNoopLogger() }), logger: createNoopLogger() });
   });
@@ -70,7 +71,7 @@ describeIntegration('M4 E2E: index via POST → retrieve hybrid scored (T4.3)', 
   });
 
   it('creating skills then retrieving returns the relevant skill on top with a score', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), embedder: createStubEmbedder() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), embedder: createStubEmbedder() });
     await postSkill(app, 'pdf-tool', 'pdf-summarizer', 'summarizes and condenses pdf documents');
     await postSkill(app, 'img-tool', 'image-resizer', 'resizes and crops images');
 
@@ -82,7 +83,7 @@ describeIntegration('M4 E2E: index via POST → retrieve hybrid scored (T4.3)', 
   });
 
   it('each strategy returns results end-to-end', async () => {
-    app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), embedder: createStubEmbedder() });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), embedder: createStubEmbedder() });
     await postSkill(app, 'translate-tool', 'language-translator', 'translates text between languages');
 
     for (const strategy of ['vector', 'keyword', 'hybrid']) {

@@ -9,6 +9,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory, storedFile } from './_helpers/storage.js';
 
 /**
  * M24 — a SEGUNDA FASE da descoberta: carregar o corpo da skill escolhida.
@@ -42,7 +43,7 @@ describeIntegration('M24 — carga remota das instruções', () => {
   });
 
   const appDe = (ws: string) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),
@@ -55,7 +56,7 @@ describeIntegration('M24 — carga remota das instruções', () => {
       skillId,
       name: skillId,
       description: 'Faz X. Use quando Y.',
-      payload: Buffer.from('zip'),
+      archiveKey: await storedFile(),
       contentHash: `h-${ws}-${skillId}`,
       frontmatter: { name: skillId, description: 'Faz X. Use quando Y.' },
       skillMd: corpo,

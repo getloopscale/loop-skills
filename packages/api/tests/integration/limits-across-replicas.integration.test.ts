@@ -12,6 +12,7 @@ import { createBundlesStore } from '../../src/server/store/bundles-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * Two replicas behind a load balancer enforce one limit (loop-skills#224). Each used to count
@@ -43,7 +44,7 @@ describeIntegration('limits across two replicas', () => {
       resolvePrincipal: (t) =>
         Promise.resolve({ workspaceId: 'ws_replicas', userId: t, role: 'member', scopes: ['skills:admin'] }),
     };
-    const replicas = pools.map((pool) => createApp({ pool, queue: boss, logger: createNoopLogger(), authVerifier, ...options }));
+    const replicas = pools.map((pool) => createApp({ archiveStorage: filesInMemory, pool, queue: boss, logger: createNoopLogger(), authVerifier, ...options }));
     const responses = await Promise.all(
       Array.from({ length: total }, async (_, i) =>
         replicas[i % replicas.length]?.request(path, { headers: { authorization: `Bearer ${token}` } }),

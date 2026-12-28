@@ -6,6 +6,7 @@ import { createSkillsStore } from '../../src/server/store/skills-store.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { storedFile } from './_helpers/storage.js';
 
 /**
  * M23 — a skill carrega CATEGORIA e MODO DE EXECUÇÃO até o banco.
@@ -24,7 +25,7 @@ describeIntegration('M23 — categoria e execução persistem', () => {
       skillId,
       name: skillId,
       description: 'Faz X. Use quando Y.',
-      payload: Buffer.from('zip'),
+      archiveKey: await storedFile(),
       contentHash: `h-${skillId}`,
       frontmatter: { name: skillId, description: 'Faz X. Use quando Y.' },
       skillMd: `# ${skillId}`,
@@ -68,7 +69,7 @@ describeIntegration('M23 — categoria e execução persistem', () => {
       skillId: 'alheia',
       name: 'alheia',
       description: 'd',
-      payload: Buffer.from('z'),
+      archiveKey: await storedFile(),
       contentHash: 'h2',
       frontmatter: { name: 'alheia', description: 'd' },
       skillMd: '# alheia',

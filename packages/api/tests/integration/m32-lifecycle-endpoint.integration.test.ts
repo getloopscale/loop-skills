@@ -10,6 +10,7 @@ import { type AppEnv } from '../../src/server/principal-context.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M32 — o opt-in do ciclo de vida na fronteira HTTP.
@@ -72,7 +73,7 @@ describeIntegration('M32 — opt-in do ciclo de vida em GET /v1/skills:retrieve'
 
   beforeEach(async () => {
     await truncateAll();
-    app = createApp({
+    app = createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: stubQueue,
       logger: silentLogger,

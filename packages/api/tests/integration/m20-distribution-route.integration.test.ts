@@ -9,6 +9,7 @@ import { createBundlesStore } from '../../src/server/store/bundles-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M20 DoD #3 e #4 — a rota que o cliente do nosso cliente realmente chama.
@@ -25,7 +26,7 @@ describeIntegration('M20 — rota de distribuição', () => {
   let boss: Awaited<ReturnType<typeof startBoss>>;
 
   const appWith = (distribution = { defaultQuota: 100, windowMs: 60_000 }) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),
@@ -147,7 +148,7 @@ describeIntegration('M20 — rota de distribuição', () => {
   it('distribuição AUSENTE = rota inexistente (404), não erro de servidor', async () => {
     const { a, bundleA } = await setup();
     const { token } = await a.mintToken(bundleA, { ttlMs: 60_000 });
-    const app = createApp({ pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
+    const app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: createNoopLogger(), reservationHours: 1 });
     expect((await app.request('/v1/distribution/bundle', { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
   });
 });

@@ -8,6 +8,7 @@ import { createNoopLogger } from '../../src/server/logger.js';
 
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M34 — o diagnóstico roda contra o ACERVO REAL do workspace, não contra fixture sintética.
@@ -47,7 +48,7 @@ describeIntegration('M34 — descobribilidade diagnosticada contra o acervo real
   afterAll(closePool);
 
   const app = () =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: stubQueue,
       logger: createNoopLogger(),

@@ -16,6 +16,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { rlsBoundPool } from './_helpers/rls.js';
+import { archivesInMemory, storedFile } from './_helpers/storage.js';
 
 /** What the workers promise about a queue read in batches and by several replicas. */
 const WORKSPACE = 'ws_order';
@@ -48,12 +49,14 @@ describeIntegration('job order and retries', () => {
     await Promise.all(replicas.splice(0).map((boss) => boss.stop({ graceful: false })));
   };
 
-  const createSkill = (skillId: string): Promise<void> =>
-    inWorkspace(() =>
+  const createSkill = async (skillId: string): Promise<void> => {
+    const archiveKey = await storedFile(WORKSPACE);
+    await inWorkspace(() =>
       createSkillsStore(scopedDb(), WORKSPACE).createWithRevision({
-        skillId, name: skillId, description: 'v0', payload: Buffer.from('v0'), contentHash: 'v0', frontmatter: {}, skillMd: 'v0',
+        skillId, name: skillId, description: 'v0', archiveKey, contentHash: 'v0', frontmatter: {}, skillMd: 'v0',
       }),
     );
+  };
   /** Accepts the update as the API does, up to the moment before its job is enqueued. */
   const acceptOnly = async (skillId: string, content: string): Promise<UpdateSkillJobData> => {
     const job: UpdateSkillJobData = {
@@ -66,7 +69,7 @@ describeIntegration('job order and retries', () => {
     return job;
   };
   const enqueue = (boss: PgBoss, job: UpdateSkillJobData) => boss.send(JOB_NAMES.UPDATE_SKILL, job, SKILL_SEND_OPTIONS);
-  const consume = (queue: PgBoss, handlers = buildWorkerHandlers(pool, createNoopLogger())) =>
+  const consume = (queue: PgBoss, handlers = buildWorkerHandlers(pool, archivesInMemory(pool), createNoopLogger())) =>
     registerWorker({ queue, queueSchema: SCHEMA, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
   const everyOperationDone = async (): Promise<boolean> =>
     (await getPool().query("SELECT 1 FROM operations WHERE state <> 'ACTIVE'")).rows.length === 0;
@@ -99,7 +102,7 @@ describeIntegration('job order and retries', () => {
     const boss = await replica();
     await createSkill('retried');
     for (const content of ['v1', 'v2']) await enqueue(boss, await acceptOnly('retried', content));
-    const handlers = buildWorkerHandlers(pool, createNoopLogger());
+    const handlers = buildWorkerHandlers(pool, archivesInMemory(pool), createNoopLogger());
     const applied: string[] = [];
     consume(boss, {
       ...handlers,

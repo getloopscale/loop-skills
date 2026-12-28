@@ -41,8 +41,8 @@ export interface SkillsRoutesDeps {
   readonly revisionsStoreFor: (workspaceId: string) => RevisionsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
   readonly queue: PgBoss;
-  /** The bucket of the skill archives. Absent, the zip stays in the database. */
-  readonly archives?: SkillArchives;
+  /** The bucket of the skill archives. */
+  readonly archives: SkillArchives;
   readonly payloadValidator: PayloadValidator;
   readonly secretScanner: SecretScanner;
   readonly logger: Logger;
@@ -136,21 +136,6 @@ async function ingestPayload(deps: SkillsRoutesDeps, b64: unknown): Promise<Inge
     execution: result.execution,
     ...(result.version !== undefined ? { version: result.version } : {}),
   };
-}
-
-/**
- * What the job carries of the zip: its key in the bucket, and the bytes. The bytes go along
- * until the release that drops the payload column, because a worker of the previous version may
- * take the job during an upgrade or a rollback, and it reads nothing else.
- */
-async function archiveFields(
-  deps: SkillsRoutesDeps,
-  workspaceId: string,
-  ingest: IngestResult,
-): Promise<{ archive_key?: string; payload_b64: string }> {
-  const payload_b64 = ingest.buffer.toString('base64');
-  if (deps.archives === undefined) return { payload_b64 };
-  return { payload_b64, archive_key: await deps.archives.upload(workspaceId, ingest.buffer, ingest.validated.contentHash) };
 }
 
 function fail(c: Context<AppEnv>, err: unknown): Response {
@@ -340,7 +325,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
         execution: ingest.execution,
         ...(ingest.version !== undefined ? { version: ingest.version } : {}),
         content_hash: ingest.validated.contentHash,
-        ...(await archiveFields(deps, workspaceOf(c), ingest)),
+        archive_key: await deps.archives.upload(workspaceOf(c), ingest.buffer, ingest.validated.contentHash),
         frontmatter: ingest.frontmatter,
         skill_md: ingest.validated.skillMd,
       },
@@ -412,7 +397,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
     }
     if (ingest !== undefined) {
       jobData['content_hash'] = ingest.validated.contentHash;
-      Object.assign(jobData, await archiveFields(deps, workspaceOf(c), ingest));
+      jobData['archive_key'] = await deps.archives.upload(workspaceOf(c), ingest.buffer, ingest.validated.contentHash);
       jobData['frontmatter'] = ingest.frontmatter;
       jobData['skill_md'] = ingest.validated.skillMd;
       // A versão vai junto do resto do que a revisão nova carrega. Omiti-la aqui é o que
@@ -511,13 +496,8 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
 
   // GET /v1/skills/:id/revisions/:revisionId/payload — M7.
   //
-  // A ROTA QUE FALTAVA. O `loopskills install` esperava um campo `payload_base64` no metadado
-  // acima; a API nunca o devolveu, e a CLI quebrava com `Buffer.from(undefined)` contra o
-  // registry real. Os bytes sempre estiveram no banco — não havia por onde lê-los.
-  //
-  // Binário, e não base64 dentro do JSON: base64 infla 33% e obrigaria toda listagem de
-  // revisões a carregar o zip inteiro. O consumidor confere o `content_hash` do metadado
-  // ANTES de escrever no disco — é o que torna a separação segura em vez de só econômica.
+  // A redirect to the file in the bucket, so the bytes do not pass through this process. Whoever
+  // downloads it checks the hash before writing anything to disk.
   app.get('/v1/skills/:id/revisions/:revisionId/payload', async (c) => {
     const store = deps.revisionsStoreFor(workspaceOf(c));
     const revisionId = c.req.param('revisionId');
@@ -530,20 +510,13 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
       return c.json({ error: 'not_found' }, 404);
     }
 
-    const archiveKey = deps.archives === undefined ? null : await store.getArchiveKey(revisionId);
-    if (deps.archives !== undefined && archiveKey !== null) {
-      c.header('x-content-hash', revision.content_hash);
-      // The address is a credential that expires; a cache would hand it out after that.
-      c.header('cache-control', 'no-store');
-      return c.redirect(await deps.archives.downloadUrl(archiveKey, revisionId), 302);
-    }
+    // Null once the skill is deleted: its files go with it.
+    const archiveKey = await store.getArchiveKey(revisionId);
+    if (archiveKey === null) return c.json({ error: 'not_found' }, 404);
 
-    const payload = await store.getPayload(revisionId);
-    if (payload === undefined) return c.json({ error: 'not_found' }, 404);
-
-    c.header('content-type', 'application/zip');
-    // O hash viaja no cabeçalho para que quem baixa possa conferir sem uma segunda chamada.
     c.header('x-content-hash', revision.content_hash);
-    return c.body(new Uint8Array(payload), 200);
+    // The address is a credential that expires; a cache would hand it out after that.
+    c.header('cache-control', 'no-store');
+    return c.redirect(await deps.archives.downloadUrl(archiveKey, revisionId), 302);
   });
 }

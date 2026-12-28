@@ -27,6 +27,7 @@ import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { archivesInMemory, filesInMemory } from './_helpers/storage.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -120,7 +121,7 @@ describeIntegration('trace_id propagation E2E (M9 T1.3 / gap #1)', () => {
     cap = capturingLogger();
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: cap.logger });
-    const h = buildWorkerHandlers(getPool(), cap.logger, enqueuer);
+    const h = buildWorkerHandlers(getPool(), archivesInMemory(getPool()), cap.logger, enqueuer);
     registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
@@ -128,7 +129,7 @@ describeIntegration('trace_id propagation E2E (M9 T1.3 / gap #1)', () => {
       deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor: () => endpointsStore, sender, logger: cap.logger }),
       dlqHandler: createWebhookDlqHandler({ endpointsStoreFor: () => endpointsStore, logger: cap.logger }),
     });
-    app = createApp({ pool: getPool(), queue: boss, logger: cap.logger, dnsResolver: publicResolver });
+    app = createApp({ archiveStorage: filesInMemory, pool: getPool(), queue: boss, logger: cap.logger, dnsResolver: publicResolver });
   });
   beforeEach(async () => {
     await truncateAll();

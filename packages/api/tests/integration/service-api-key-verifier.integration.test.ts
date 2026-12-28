@@ -5,6 +5,7 @@ import { buildApiKeyVerifier } from '../../src/server/wiring.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * The verifier the service runs with resolves a key before any workspace scope exists.
@@ -30,7 +31,7 @@ describeIntegration('service API key verifier', () => {
   });
 
   const app = () =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

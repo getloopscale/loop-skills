@@ -10,6 +10,7 @@ import { createMembersStore } from '../../src/server/store/members-store.js';
 import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M14 DoD #3 e #4 — promoção auditada, com proveniência, e reversível.
@@ -34,7 +35,7 @@ describeIntegration('M14 — promoção de visibilidade', () => {
   let skillId = '';
 
   const appAs = (userId: string, ws = WS) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

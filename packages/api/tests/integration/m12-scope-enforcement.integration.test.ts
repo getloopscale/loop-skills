@@ -8,6 +8,7 @@ import { startBoss } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
+import { filesInMemory } from './_helpers/storage.js';
 
 /**
  * M12 — o escopo passa a valer na ESCRITA.
@@ -40,7 +41,7 @@ describeIntegration('M12 — escopo governa a escrita', () => {
   });
 
   const appCom = (scopes: Principal['scopes']) =>
-    createApp({
+    createApp({ archiveStorage: filesInMemory,
       pool: getPool(),
       queue: boss,
       logger: createNoopLogger(),

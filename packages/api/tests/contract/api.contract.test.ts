@@ -4,13 +4,14 @@ import { describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
 import { createNoopLogger } from '../../src/server/logger.js';
+import { filesInMemory } from '../integration/_helpers/files-in-memory.js';
 
 // Health + early input validation never touch DB/queue, so trivial fakes suffice.
 const fakePool = {} as unknown as Pool;
 const fakeQueue = { send: () => Promise.resolve('job') } as unknown as PgBoss;
 
 function app() {
-  return createApp({ pool: fakePool, queue: fakeQueue, logger: createNoopLogger() });
+  return createApp({ archiveStorage: filesInMemory, pool: fakePool, queue: fakeQueue, logger: createNoopLogger() });
 }
 
 describe('API contract (no DB)', () => {
