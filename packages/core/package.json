@@ -1,6 +1,6 @@
 {
   "name": "loopscale-skills",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "exports": {
     ".": {
@@ -32,7 +32,7 @@
     "build": "tsc -p tsconfig.build.json && cp -r src/infrastructure/db/migrations dist/infrastructure/db/migrations",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "pnpm -w run db:migrate"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.0",

@@ -672,6 +672,7 @@ export declare function createHybridRetriever(deps: HybridRetrieverDeps): SkillR
 // ==== domain/retrievers/index.d.ts ====
 /** Public barrel for the skill retrievers domain (port + adapters + RRF). */
 export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, } from './types.js';
+export { publisherSql } from './publisher.js';
 export { ParamBuilder } from './param-builder.js';
 export { createVectorRetriever, type VectorRetrieverDeps } from './vector-retriever.js';
 export { createKeywordRetriever, type KeywordRetrieverDeps } from './keyword-retriever.js';
@@ -728,7 +729,7 @@ import { type QueryExecutor, type RetrievedSkill } from './types.js';
  * wrapped in `RetrieverError` so a raw pg/driver error (which may carry the SQL
  * or connection detail) never leaks to the caller.
  */
-export declare function runRetrieveQuery(executor: QueryExecutor, sql: string, params: readonly unknown[]): Promise<RetrievedSkill[]>;
+export declare function runRetrieveQuery(executor: QueryExecutor, sql: string, params: readonly unknown[], settings?: Readonly<Record<string, string>>): Promise<RetrievedSkill[]>;
 
 // ==== domain/retrievers/param-builder.d.ts ====
 /**
@@ -742,6 +743,13 @@ export declare class ParamBuilder {
     getParams(): unknown[];
     getCount(): number;
 }
+
+// ==== domain/retrievers/publisher.d.ts ====
+/**
+ * SQL for the public id of the workspace that published a skill. A salted digest, so the
+ * catalogue neither shows the workspace ids of customers nor confirms a guess of one. `workspaceColumn` is a column name, never user input.
+ */
+export declare function publisherSql(workspaceColumn: string): string;
 
 // ==== domain/retrievers/types.d.ts ====
 /**
@@ -788,6 +796,11 @@ export interface RetrievedSkill {
      * publicou do que veio de fora — e essa é a decisão que ele precisa tomar.
      */
     readonly origin?: 'own' | 'public';
+    /**
+     * Who published it, when `origin` is `public`. Ids are unique inside a workspace only, so any
+     * publisher can use the id of another. Pass this back to load the instructions of the skill.
+     */
+    readonly publisher?: string;
     /** Eixo de descoberta declarado por quem publicou (M23). Texto livre. */
     readonly category?: string;
     /**
@@ -828,7 +841,8 @@ export interface SkillRetriever {
 }
 /** Minimal SQL executor port — the api wires a pg-pool-backed implementation. */
 export interface QueryExecutor {
-    query<T>(sql: string, params: readonly unknown[]): Promise<T[]>;
+    /** `settings` are PostgreSQL settings that hold for this query only. */
+    query<T>(sql: string, params: readonly unknown[], settings?: Readonly<Record<string, string>>): Promise<T[]>;
 }
 /** Typed retriever error (never leaks secrets). */
 export declare class RetrieverError extends Error {
@@ -1091,7 +1105,7 @@ export interface WebhookSender {
 // ==== index.d.ts ====
 export { InvalidSkillIdError, isValidSkillId, parseSkillId, } from './domain/skill-id.js';
 export { type EmbeddingProvider, type EmbedOptions, EmbedderError, EMBEDDING_DIM, assertEmbeddingDim, createStubEmbedder, stubEmbed, type StubEmbedderOptions, createOpenAIEmbedder, type OpenAIEmbedderOptions, type OpenAIEmbeddingsClient, } from './domain/embedders/index.js';
-export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, ParamBuilder, createVectorRetriever, type VectorRetrieverDeps, createKeywordRetriever, type KeywordRetrieverDeps, createHybridRetriever, RetrieverTimeoutError, type HybridRetrieverDeps, rrfFuse, RRF_K, FUSION_POOL, } from './domain/retrievers/index.js';
+export { type RetrieveParams, type MatchedLeg, type RetrievedSkill, type SkillRetriever, type QueryExecutor, RetrieverError, ParamBuilder, publisherSql, createVectorRetriever, type VectorRetrieverDeps, createKeywordRetriever, type KeywordRetrieverDeps, createHybridRetriever, RetrieverTimeoutError, type HybridRetrieverDeps, rrfFuse, RRF_K, FUSION_POOL, } from './domain/retrievers/index.js';
 export { type FrontmatterErrorCode, parseFrontmatter, type SkillFrontmatter, SkillFrontmatterError, } from './domain/frontmatter.js';
 export { type PayloadErrorCode, type PayloadFile, type PayloadValidator, PayloadValidationError, type ValidatedPayload, } from './domain/payload-validator.js';
 export { type SecretFinding, type SecretScanner, } from './domain/secret-scanner.js';
@@ -1127,7 +1141,7 @@ import type { Pool } from 'pg';
  * "saudável" servindo erro em tudo é pior do que um serviço fora do ar, porque o painel o
  * conta como frota completa.
  */
-export declare function runMigrations(pool: Pool): Promise<void>;
+export declare function runMigrations(pool: Pool, migrationsFolder?: string): Promise<void>;
 
 // ==== infrastructure/db/schema.d.ts ====
 /** Embedding column dimension — derived from the domain contract (no drift). */
@@ -1600,6 +1614,23 @@ export declare const skillRevisions: import("drizzle-orm/pg-core").PgTableWithCo
             identity: undefined;
             generated: undefined;
         }, {}, {}>;
+        archiveKey: import("drizzle-orm/pg-core").PgColumn<{
+            name: "archive_key";
+            tableName: "skill_revisions";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
         version: import("drizzle-orm/pg-core").PgColumn<{
             name: "version";
             tableName: "skill_revisions";
@@ -1825,6 +1856,23 @@ export declare const embeddings: import("drizzle-orm/pg-core").PgTableWithColumn
             columnType: "PgTimestamp";
             data: Date;
             driverParam: string;
+            notNull: true;
+            hasDefault: true;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        inPublicCatalog: import("drizzle-orm/pg-core").PgColumn<{
+            name: "in_public_catalog";
+            tableName: "embeddings";
+            dataType: "boolean";
+            columnType: "PgBoolean";
+            data: boolean;
+            driverParam: boolean;
             notNull: true;
             hasDefault: true;
             isPrimaryKey: false;
@@ -2382,6 +2430,344 @@ export declare const webhookWorkspaces: import("drizzle-orm/pg-core").PgTableWit
             driverParam: string;
             notNull: true;
             hasDefault: true;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/**
+ * Current revisions that still need a vector. Holds ids only and sits outside row-level
+ * security, because the worker that empties it serves every workspace (migration 0020).
+ */
+export declare const embeddingBacklog: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "embedding_backlog";
+    schema: undefined;
+    columns: {
+        revisionId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "revision_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        skillId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "skill_id";
+            tableName: "embedding_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/**
+ * Webhook deliveries that are neither delivered nor failed, maintained by a trigger on
+ * `webhook_deliveries` (migration 0022). Ids and times only, outside row-level security.
+ */
+export declare const webhookPendingDeliveries: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "webhook_pending_deliveries";
+    schema: undefined;
+    columns: {
+        deliveryId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "delivery_id";
+            tableName: "webhook_pending_deliveries";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "webhook_pending_deliveries";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        createTime: import("drizzle-orm/pg-core").PgColumn<{
+            name: "create_time";
+            tableName: "webhook_pending_deliveries";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        enqueuedAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "enqueued_at";
+            tableName: "webhook_pending_deliveries";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/**
+ * Every skill archive in the bucket (migration 0023). `delete_after` is null while a version
+ * uses the file; triggers maintain it. Outside row-level security.
+ */
+export declare const storedArchives: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "stored_archives";
+    schema: undefined;
+    columns: {
+        objectKey: import("drizzle-orm/pg-core").PgColumn<{
+            name: "object_key";
+            tableName: "stored_archives";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "stored_archives";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        deleteAfter: import("drizzle-orm/pg-core").PgColumn<{
+            name: "delete_after";
+            tableName: "stored_archives";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        deleting: import("drizzle-orm/pg-core").PgColumn<{
+            name: "deleting";
+            tableName: "stored_archives";
+            dataType: "boolean";
+            columnType: "PgBoolean";
+            data: boolean;
+            driverParam: boolean;
+            notNull: true;
+            hasDefault: true;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/** Versions whose archive is not in the bucket yet (migration 0023). */
+export declare const archiveBacklog: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "archive_backlog";
+    schema: undefined;
+    columns: {
+        revisionId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "revision_id";
+            tableName: "archive_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "archive_backlog";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        claimedAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "claimed_at";
+            tableName: "archive_backlog";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/** Requests counted per principal or token in the current window (migration 0021). */
+export declare const requestCounters: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "request_counters";
+    schema: undefined;
+    columns: {
+        bucketKey: import("drizzle-orm/pg-core").PgColumn<{
+            name: "bucket_key";
+            tableName: "request_counters";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        count: import("drizzle-orm/pg-core").PgColumn<{
+            name: "count";
+            tableName: "request_counters";
+            dataType: "number";
+            columnType: "PgInteger";
+            data: number;
+            driverParam: string | number;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        resetsAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "resets_at";
+            tableName: "request_counters";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
             isPrimaryKey: false;
             isAutoincrement: false;
             hasRuntimeDefault: false;
@@ -3324,10 +3710,11 @@ export type InstallEventRow = typeof installEvents.$inferSelect;
 /**
  * Tenant-scoped pool — where the request's workspace meets the connection.
  *
- * Wraps a `pg.Pool` so that every connection it hands out has already had
- * `app.workspace_id` set from the ambient scope. The fail-closed RLS policies
- * installed by migration 0016 read that setting, so a statement can only touch
- * rows belonging to the workspace the request was authenticated for.
+ * Wraps a `pg.Pool` so that every statement of a connection it hands out runs in
+ * a transaction where `app.workspace_id` is set from the ambient scope. The
+ * fail-closed RLS policies installed by migration 0016 read that setting, so a
+ * statement can only touch rows belonging to the workspace the request was
+ * authenticated for.
  *
  * WHY A WRAPPER AND NOT A CHANGED CALL SITE. Tenant-scoped statements are spread
  * across the whole data layer of this package. Threading a
@@ -3338,7 +3725,7 @@ export type InstallEventRow = typeof installEvents.$inferSelect;
  *
  * ORDER OF DEFENCE, weakest to strongest:
  *   1. the `workspace_id = $n` predicates the code already writes
- *   2. this wrapper, which sets the context on every connection
+ *   2. this wrapper, which sets the context in every transaction
  *   3. the database policies, which admit nothing without that context
  *
  * Each layer is independent. Any one of them alone would have prevented the

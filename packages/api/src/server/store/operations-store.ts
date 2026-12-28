@@ -5,7 +5,7 @@ import {
   OperationStateSchema,
 } from 'loopscale-skills/contract';
 import { operations } from 'loopscale-skills/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
 import { isUniqueViolation } from '../persistence/pg-errors.js';
@@ -33,6 +33,8 @@ export interface OperationsStore {
   create(input: NewOperation): Promise<CreatedOperation>;
   /** Fetch an operation by id, or undefined if absent. */
   get(operationId: string): Promise<Operation | undefined>;
+  /** Whether an operation accepted before this one, on the same skill, has not ended yet. */
+  hasEarlierInProgress(operationId: string): Promise<boolean>;
   /** Transition an operation to a new state, optionally with an error. */
   updateState(operationId: string, state: OperationState, error?: string): Promise<void>;
 }
@@ -106,6 +108,25 @@ export function createOperationsStore(db: Db, workspaceId: string): OperationsSt
         .limit(1);
       const row = rows[0];
       return row === undefined ? undefined : toOperation(row);
+    },
+
+    async hasEarlierInProgress(operationId) {
+      // The process can die between accepting an operation and enqueuing its job. An hour is longer
+      // than a job with every retry expired, so past it the operation no longer holds the skill.
+      const { rows } = await db.execute(sql`
+        SELECT 1
+          FROM operations mine
+          JOIN operations earlier
+            ON earlier.workspace_id = mine.workspace_id
+           AND earlier.skill_id = mine.skill_id
+           AND earlier.state IN ('CREATING', 'UPDATING', 'DELETING')
+           AND (earlier.create_time, earlier.operation_id) < (mine.create_time, mine.operation_id)
+           AND earlier.create_time > now() - interval '1 hour'
+         WHERE mine.workspace_id = ${workspaceId}
+           AND mine.operation_id = ${operationId}
+         LIMIT 1
+      `);
+      return rows.length > 0;
     },
 
     async updateState(operationId, state, error) {

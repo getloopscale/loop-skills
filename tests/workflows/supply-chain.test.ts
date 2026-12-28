@@ -249,6 +249,38 @@ describe("image security fixes", () => {
     );
   });
 
+  it("runs the Debian upgrade on every publish run instead of reusing a cached layer", () => {
+    // getloopscale/loop-skills#225: develop-19114ea, built on 2026-12-14, carried the upgrade layer
+    // of 2026-12-12 from the build cache, and with it the shadow packages of CVE-2026-150246 that
+    // bookworm-security had already fixed. A build arg that changes on every run, declared before
+    // the upgrade, is what makes BuildKit run the upgrade again.
+    const upgradeAt = runtime.search(/RUN apt-get update[^\n]*apt-get (dist-)?upgrade -y/);
+    const key = /^ARG (OS_UPGRADE_RUN)\b/m.exec(runtime);
+    expect(key, "the runtime stage declares no OS_UPGRADE_RUN build arg").not.toBeNull();
+    expect(key!.index).toBeLessThan(upgradeAt);
+
+    const publish = readFileSync(join(WORKFLOW_DIR, "publish.yml"), "utf8");
+    expect(publish).toContain(
+      "OS_UPGRADE_RUN=${{ github.run_id }}-${{ github.run_attempt }}",
+    );
+  });
+
+  it("pins the node base image by digest in every stage, with Dependabot keeping it current", () => {
+    const froms = [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]);
+    expect(froms.length).toBeGreaterThan(0);
+    for (const image of froms) {
+      expect(image).toMatch(/^node:22-slim@sha256:[0-9a-f]{64}$/);
+    }
+    const dependabot = parse(
+      readFileSync(join(process.cwd(), ".github/dependabot.yml"), "utf8"),
+    ) as { updates?: { "package-ecosystem"?: string; directory?: string }[] };
+    expect(
+      dependabot.updates?.some(
+        (u) => u["package-ecosystem"] === "docker" && u.directory === "/",
+      ),
+    ).toBe(true);
+  });
+
   it("resolves no cross-spawn older than 7.1.0", () => {
     const lock = readFileSync(join(process.cwd(), "pnpm-lock.yaml"), "utf8");
     const versions = [

@@ -13,6 +13,7 @@ import yazl from 'yazl';
 import { bodyLimit } from 'hono/body-limit';
 import type PgBoss from 'pg-boss';
 
+import { type SkillArchives } from '../archives/skill-archives.js';
 import { requireScope } from '../auth/middleware.js';
 import { type Logger } from '../logger.js';
 import { resolveTraceId } from '../observability/trace-context.js';
@@ -40,6 +41,8 @@ export interface SkillsRoutesDeps {
   readonly revisionsStoreFor: (workspaceId: string) => RevisionsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
   readonly queue: PgBoss;
+  /** The bucket of the skill archives. Absent, the zip stays in the database. */
+  readonly archives?: SkillArchives;
   readonly payloadValidator: PayloadValidator;
   readonly secretScanner: SecretScanner;
   readonly logger: Logger;
@@ -133,6 +136,21 @@ async function ingestPayload(deps: SkillsRoutesDeps, b64: unknown): Promise<Inge
     execution: result.execution,
     ...(result.version !== undefined ? { version: result.version } : {}),
   };
+}
+
+/**
+ * What the job carries of the zip: its key in the bucket, and the bytes. The bytes go along
+ * until the release that drops the payload column, because a worker of the previous version may
+ * take the job during an upgrade or a rollback, and it reads nothing else.
+ */
+async function archiveFields(
+  deps: SkillsRoutesDeps,
+  workspaceId: string,
+  ingest: IngestResult,
+): Promise<{ archive_key?: string; payload_b64: string }> {
+  const payload_b64 = ingest.buffer.toString('base64');
+  if (deps.archives === undefined) return { payload_b64 };
+  return { payload_b64, archive_key: await deps.archives.upload(workspaceId, ingest.buffer, ingest.validated.contentHash) };
 }
 
 function fail(c: Context<AppEnv>, err: unknown): Response {
@@ -322,7 +340,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
         execution: ingest.execution,
         ...(ingest.version !== undefined ? { version: ingest.version } : {}),
         content_hash: ingest.validated.contentHash,
-        payload_b64: ingest.buffer.toString('base64'),
+        ...(await archiveFields(deps, workspaceOf(c), ingest)),
         frontmatter: ingest.frontmatter,
         skill_md: ingest.validated.skillMd,
       },
@@ -394,7 +412,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
     }
     if (ingest !== undefined) {
       jobData['content_hash'] = ingest.validated.contentHash;
-      jobData['payload_b64'] = ingest.buffer.toString('base64');
+      Object.assign(jobData, await archiveFields(deps, workspaceOf(c), ingest));
       jobData['frontmatter'] = ingest.frontmatter;
       jobData['skill_md'] = ingest.validated.skillMd;
       // A versão vai junto do resto do que a revisão nova carrega. Omiti-la aqui é o que
@@ -449,7 +467,19 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
   // Entrega UMA skill, nunca o catálogo: o custo de contexto é do agente, e uma rota que
   // devolvesse vários corpos convidaria a enchê-lo com o que não vai ser lido.
   app.get('/v1/skills/:id/instructions', async (c) => {
-    const found = await deps.skillsStoreFor(workspaceOf(c)).getInstructions(c.req.param('id'));
+    const store = deps.skillsStoreFor(workspaceOf(c));
+    const skillId = c.req.param('id');
+    const publisher = c.req.query('publisher');
+    const found = await store.getInstructions(skillId, publisher);
+    if (found === undefined && publisher === undefined && (await store.isPublicElsewhere(skillId))) {
+      return c.json(
+        {
+          error: 'publisher_required',
+          details: `"${skillId}" is a public skill of another workspace, and any workspace can publish that id; pass the \`publisher\` that search returned`,
+        },
+        409,
+      );
+    }
     // 404 cobre inexistente, apagada e privada-de-outro-inquilino — indistinguíveis de
     // propósito: um 403 confirmaria a existência de uma skill cujo nome é adivinhável.
     if (found === undefined) return c.json({ error: 'not_found' }, 404);
@@ -498,6 +528,14 @@ export function registerSkillsRoutes(app: Hono<AppEnv>, deps: SkillsRoutesDeps):
     const revision = await store.getById(revisionId);
     if (revision === undefined || revision.skill_id !== c.req.param('id')) {
       return c.json({ error: 'not_found' }, 404);
+    }
+
+    const archiveKey = deps.archives === undefined ? null : await store.getArchiveKey(revisionId);
+    if (deps.archives !== undefined && archiveKey !== null) {
+      c.header('x-content-hash', revision.content_hash);
+      // The address is a credential that expires; a cache would hand it out after that.
+      c.header('cache-control', 'no-store');
+      return c.redirect(await deps.archives.downloadUrl(archiveKey, revisionId), 302);
     }
 
     const payload = await store.getPayload(revisionId);

@@ -1,4 +1,9 @@
-import { Pool } from 'pg';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runMigrations } from './migrate.js';
@@ -23,6 +28,27 @@ const probeUri = (): string => {
   u.pathname = `/${PROBE_DB}`;
   return u.toString();
 };
+
+const MIGRATIONS = fileURLToPath(new URL('./migrations', import.meta.url));
+
+/** A copy of the migrations up to `last`, plus `extra` ones. */
+function migrationsUntil(last: string, extra: Record<string, string> = {}): string {
+  const folder = mkdtempSync(join(tmpdir(), 'migrations-'));
+  cpSync(MIGRATIONS, folder, { recursive: true });
+  const journalPath = join(folder, 'meta/_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string; when: number; idx: number; version: string; breakpoints: boolean }[] };
+  const end = journal.entries.findIndex((entry) => entry.tag.startsWith(last));
+  const kept = journal.entries.slice(0, end + 1);
+  for (const [tag, statements] of Object.entries(extra)) {
+    writeFileSync(join(folder, `${tag}.sql`), statements);
+    const previous = kept[kept.length - 1]!;
+    kept.push({ ...previous, idx: previous.idx + 1, when: previous.when + 1, tag });
+  }
+  writeFileSync(journalPath, JSON.stringify({ ...journal, entries: kept }));
+  return folder;
+}
+/** The last migration of 0.19.0. */
+const PREVIOUS_RELEASE = '0018';
 
 describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
   const admin = new Pool({ connectionString: uri });
@@ -116,6 +142,170 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
       await Promise.all(pools.map((p) => p.end()));
     }
   });
+
+  it('each migration is committed by itself, so one that fails keeps those before it', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil(PREVIOUS_RELEASE, {
+      extra_good: 'CREATE TABLE kept (id int);',
+      extra_bad: 'CREATE TABLE lost (id int);--> statement-breakpoint\nSELECT 1/0;',
+    });
+    try {
+      await expect(runMigrations(p, folder)).rejects.toThrow('division by zero');
+      const { rows } = await p.query("SELECT tablename FROM pg_tables WHERE tablename IN ('kept', 'lost')");
+      expect(rows).toEqual([{ tablename: 'kept' }]);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await p.end();
+    }
+  });
+
+  it('upgrades 0.19.0 while a long transaction runs, without holding the queries that arrive', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil(PREVIOUS_RELEASE);
+    const backup = new Pool({ connectionString: probeUri(), max: 1 });
+    try {
+      await runMigrations(p, folder);
+      // What pg_dump does: it reads the tables and stays in the transaction.
+      const dump = await backup.connect();
+      await dump.query('BEGIN');
+      await dump.query('SELECT 1 FROM skills');
+
+      const upgrade = runMigrations(p);
+      const waits: number[] = [];
+      for (let n = 0; n < 16; n++) {
+        const startedAt = performance.now();
+        await p.query('SELECT 1 FROM skills');
+        waits.push(performance.now() - startedAt);
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      expect(Math.max(...waits), 'the longest read during the upgrade, in ms').toBeLessThan(5_000);
+      await dump.query('COMMIT');
+      dump.release();
+      await upgrade;
+      expect((await p.query("SELECT 1 FROM pg_indexes WHERE indexname = 'embeddings_public_hnsw'")).rows).toHaveLength(1);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await backup.end();
+      await p.end();
+    }
+  }, 120_000);
+
+  it('upgrades the data of 0.19.0 as an owner that row-level security binds', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil(PREVIOUS_RELEASE);
+    const owner = 'migrate_probe_owner';
+    let plain: Pool | undefined;
+    try {
+      await runMigrations(p, folder);
+      await p.query(`
+        INSERT INTO skills (workspace_id, skill_id, name, description, latest_revision_id, visibility, deleted_at) VALUES
+          ('ws_a', 'public', 'n', 'd', 'r1', 'public', NULL), ('ws_a', 'private', 'n', 'd', 'r2', 'private', NULL),
+          ('ws_b', 'no-vector', 'n', 'd', 'r3', 'private', NULL), ('ws_b', 'deleted', 'n', 'd', 'r4', 'public', now());
+        INSERT INTO skill_revisions (revision_id, workspace_id, skill_id, payload, content_hash, frontmatter)
+          SELECT latest_revision_id, workspace_id, skill_id, '\\x00', 'h', '{}' FROM skills;
+        INSERT INTO embeddings (id, workspace_id, revision_id, skill_id, provider, model, dimensions, vector)
+          SELECT skill_id, workspace_id, latest_revision_id, skill_id, 'stub', 'stub', 1536, array_fill(1, ARRAY[1536])::vector
+            FROM skills WHERE skill_id IN ('public', 'private');
+        INSERT INTO webhook_endpoints (id, url, secret, workspace_id) VALUES ('e', 'https://hooks.example.com', 's', 'ws_a');
+        INSERT INTO webhook_deliveries (id, endpoint_id, event_type, payload, workspace_id, delivered_at) VALUES
+          ('d-pending', 'e', 't', '{}', 'ws_a', NULL), ('d-done', 'e', 't', '{}', 'ws_a', now());
+      `);
+      await p.query(`DROP ROLE IF EXISTS ${owner}`);
+      await p.query(`CREATE ROLE ${owner} NOSUPERUSER NOBYPASSRLS`);
+      await p.query(`GRANT ALL ON DATABASE ${PROBE_DB} TO ${owner}`);
+      await p.query(`
+        DO $$ DECLARE t record; BEGIN
+          ALTER SCHEMA public OWNER TO ${owner};
+          ALTER SCHEMA drizzle OWNER TO ${owner};
+          FOR t IN SELECT schemaname, tablename FROM pg_tables WHERE schemaname IN ('public', 'drizzle') LOOP
+            EXECUTE format('ALTER TABLE %I.%I OWNER TO ${owner}', t.schemaname, t.tablename);
+          END LOOP;
+        END $$`);
+      plain = new Pool({ connectionString: probeUri(), options: `-c role=${owner}` });
+
+      await runMigrations(plain);
+
+      const idsOf = async (query: string): Promise<unknown[]> => (await p.query<{ id: string }>(query)).rows.map((r) => r.id);
+      expect(await idsOf('SELECT revision_id AS id FROM embedding_backlog')).toEqual(['r3']);
+      expect(await idsOf('SELECT revision_id AS id FROM archive_backlog ORDER BY 1')).toEqual(['r1', 'r2', 'r3']);
+      expect(await idsOf('SELECT delivery_id AS id FROM webhook_pending_deliveries')).toEqual(['d-pending']);
+      expect(await idsOf('SELECT skill_id AS id FROM embeddings WHERE in_public_catalog')).toEqual(['public']);
+      expect(await idsOf("SELECT policyname AS id FROM pg_policies WHERE policyname LIKE '%migration%'")).toEqual([]);
+      expect((await plain.query('SELECT 1 FROM skills')).rows, 'the owner is still bound afterwards').toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await plain?.end();
+      await p.query(`REASSIGN OWNED BY ${owner} TO CURRENT_USER`).catch(() => undefined);
+      await p.query(`DROP OWNED BY ${owner}`).catch(() => undefined);
+      await p.query(`DROP ROLE IF EXISTS ${owner}`);
+      await p.end();
+    }
+  }, 60_000);
+
+  it('upgrades while replicas of 0.19.0 start and wait for its migration lock', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil(PREVIOUS_RELEASE);
+    const PREVIOUS_RELEASE_LOCK = 4_872_119;
+    let upgrading = true;
+    // 0.19.0 waits for the lock inside a statement, and an index build waits for that statement.
+    const oldReplica = async (): Promise<void> => {
+      while (upgrading) {
+        const boot = new Client({ connectionString: probeUri() });
+        await boot.connect();
+        await boot.query('SELECT pg_advisory_lock($1)', [PREVIOUS_RELEASE_LOCK]);
+        await boot.end();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    try {
+      await runMigrations(p, folder);
+      const boots = Promise.all([oldReplica(), oldReplica()]);
+      const startedAt = Date.now();
+      await runMigrations(p).finally(() => { upgrading = false; });
+      await boots;
+      expect(Date.now() - startedAt).toBeLessThan(20_000);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await p.end();
+    }
+  }, 180_000);
+
+  it('a skill made private while the upgrade marks the public vectors does not stay marked', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil('0023');
+    try {
+      await runMigrations(p, folder);
+      await p.query(`
+        INSERT INTO skills (workspace_id, skill_id, name, description, latest_revision_id, visibility)
+          SELECT 'ws', 's' || n, 'n', 'd', 'r' || n, 'public' FROM generate_series(1, 400) n;
+        INSERT INTO skill_revisions (revision_id, workspace_id, skill_id, payload, content_hash, frontmatter)
+          SELECT latest_revision_id, workspace_id, skill_id, '\\x00', 'h', '{}' FROM skills;
+        INSERT INTO embeddings (id, workspace_id, revision_id, skill_id, provider, model, dimensions, vector)
+          SELECT skill_id, workspace_id, latest_revision_id, skill_id, 'stub', 'stub', 1536,
+                 (SELECT array_agg(random())::vector FROM generate_series(1, 1536) WHERE skill_id IS NOT NULL) FROM skills;
+      `);
+      const upgrade = runMigrations(p);
+      for (;;) {
+        const { rows } = await p.query("SELECT 1 FROM pg_trigger WHERE tgname = 'skills_mark_public_embeddings'");
+        if (rows.length > 0) break;
+      }
+      for (let n = 400; n > 200; n--) await p.query("UPDATE skills SET visibility = 'private' WHERE skill_id = $1", [`s${n}`]);
+      await upgrade;
+
+      const { rows } = await p.query<{ visibility: string; marked: boolean; n: number }>(`
+        SELECT s.visibility, e.in_public_catalog AS marked, count(*)::int AS n
+          FROM skills s JOIN embeddings e USING (workspace_id, skill_id) GROUP BY 1, 2 ORDER BY 1`);
+      expect(rows).toEqual([{ visibility: 'private', marked: false, n: 200 }, { visibility: 'public', marked: true, n: 200 }]);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await p.end();
+    }
+  }, 120_000);
 
   it('drops the probe database after its pools end without terminating a closing session', async () => {
     // pg-pool resolves end() once its clients leave the pool, before their sockets close. A

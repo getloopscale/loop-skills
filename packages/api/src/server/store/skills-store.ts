@@ -1,7 +1,7 @@
 import { createId } from '@paralleldrive/cuid2';
-import { assertPublishable, parseVersion, VersionRejectedError } from 'loopscale-skills';
+import { assertPublishable, NonRetriableOperationError, parseVersion, publisherSql, VersionRejectedError } from 'loopscale-skills';
 import { embeddings, skillRevisions, skills } from 'loopscale-skills/db';
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
 import { isUniqueViolation, SkillAlreadyExistsError } from '../persistence/pg-errors.js';
@@ -50,6 +50,8 @@ async function existingVersions(
   }
   return parsed;
 }
+
+const publisherOfSkill = sql<string>`${sql.raw(publisherSql('"skills"."workspace_id"'))}`;
 
 /** Public skill view (excludes soft-deleted skills). */
 export interface SkillView {
@@ -101,6 +103,8 @@ export interface SkillInstructions {
   readonly instructions: string;
   readonly execution: string;
   readonly origin: 'own' | 'public';
+  /** Who published it, when `origin` is `public`. */
+  readonly publisher?: string;
 }
 
 export interface NewSkillRevision {
@@ -114,6 +118,8 @@ export interface NewSkillRevision {
   /** M27 — versão semântica da revisão. Ausente = skill não versionada (canal não a vê). */
   readonly version?: string;
   readonly payload: Buffer;
+  /** Key of the same zip in the bucket. Absent when none is configured. */
+  readonly archiveKey?: string;
   readonly contentHash: string;
   readonly frontmatter: Record<string, unknown>;
   /** M3: SKILL.md markdown text — embedding source captured at ingest. */
@@ -122,6 +128,8 @@ export interface NewSkillRevision {
 
 export interface RevisionPayload {
   readonly payload: Buffer;
+  /** Key of the same zip in the bucket. Absent when none is configured. */
+  readonly archiveKey?: string;
   /** M27 — versão semântica desta revisão. */
   readonly version?: string;
   readonly contentHash: string;
@@ -155,13 +163,13 @@ export interface SkillsStore {
   /** Fetch a live (non-deleted) skill view, or undefined. */
   getView(skillId: string): Promise<SkillView | undefined>;
   /**
-   * Corpo da revisão CORRENTE, para a carga remota (M24).
-   *
-   * Cobre a união `minhas + públicas` — a mesma cláusula da busca, e nada além dela: uma
-   * skill `private` de outro inquilino não satisfaz nenhum dos dois lados. `undefined` para
-   * inexistente, apagada e alheia-privada, indistinguíveis de propósito.
+   * The body of the current revision. Without `publisher`, a skill of this workspace. With it,
+   * the public skill of that publisher: ids repeat between workspaces, so an id alone does not
+   * say whose instructions the agent is about to follow.
    */
-  getInstructions(skillId: string): Promise<SkillInstructions | undefined>;
+  getInstructions(skillId: string, publisher?: string): Promise<SkillInstructions | undefined>;
+  /** Whether some other workspace has a public skill with this id. */
+  isPublicElsewhere(skillId: string): Promise<boolean>;
   /** Keyset-paginated list of live skills (ordered by skill_id). */
   listPaginated(pageSize: number, pageToken: string | null): Promise<ListPage>;
   /** Soft-delete: mark DELETED + reserved_until. Returns whether it existed. */
@@ -346,6 +354,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
           // e `''` faria `isNotNull` enxergar uma versão vazia que nenhum range casa.
           ...(input.version !== undefined ? { version: input.version } : {}),
           payload: input.payload,
+          ...(input.archiveKey !== undefined ? { archiveKey: input.archiveKey } : {}),
           contentHash: input.contentHash,
           frontmatter: input.frontmatter,
           skillMd: input.skillMd,
@@ -357,6 +366,12 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
     async addRevision(skillId, rev) {
       const revisionId = `rev_${createId()}`;
       await db.transaction(async (tx) => {
+        const live = await tx
+          .select({ skillId: skills.skillId })
+          .from(skills)
+          .where(and(ws, eq(skills.skillId, skillId), isNull(skills.deletedAt)))
+          .for('update');
+        if (live.length === 0) throw new NonRetriableOperationError('skill_deleted', `skill ${skillId} was deleted`);
         // One semantic version, one revision. The read happens INSIDE the transaction; even
         // so, two simultaneous publishes both pass it, and it is migration 0015's unique index
         // that closes the window — hence the `catch` just below.
@@ -373,6 +388,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
             skillId,
             ...(rev.version !== undefined ? { version: rev.version } : {}),
             payload: rev.payload,
+            ...(rev.archiveKey !== undefined ? { archiveKey: rev.archiveKey } : {}),
             contentHash: rev.contentHash,
             frontmatter: rev.frontmatter,
             skillMd: rev.skillMd,
@@ -410,7 +426,8 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
         patch['description'] = fields.description;
       }
       await db.transaction(async (tx) => {
-        await tx.update(skills).set(patch).where(and(ws, eq(skills.skillId, skillId)));
+        const updated = await tx.update(skills).set(patch).where(and(ws, eq(skills.skillId, skillId), isNull(skills.deletedAt)));
+        if (updated.rowCount === 0) throw new NonRetriableOperationError('skill_deleted', `skill ${skillId} was deleted`);
         await refreshSearchText(tx, workspaceId, skillId);
       });
     },
@@ -425,7 +442,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
       return row === undefined ? undefined : toView(row);
     },
 
-    async getInstructions(skillId) {
+    async getInstructions(skillId, publisher) {
       // UMA consulta: o corpo mora na revisão, o modo de execução e a visibilidade na skill.
       // Duas idas ao banco abririam janela para ler o corpo de uma revisão que a segunda
       // consulta descobriria pertencer a uma skill apagada.
@@ -433,6 +450,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
         .select({
           skillId: skills.skillId,
           workspaceId: skills.workspaceId,
+          publisher: publisherOfSkill,
           execution: skills.execution,
           instructions: skillRevisions.skillMd,
         })
@@ -448,16 +466,9 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
           and(
             eq(skills.skillId, skillId),
             isNull(skills.deletedAt),
-            // Mesma união da busca: as minhas OU as públicas. Uma `private` alheia não
-            // satisfaz nenhum lado — e `shared` também não, porque organização ainda não
-            // existe no dado.
-            or(eq(skills.workspaceId, workspaceId), eq(skills.visibility, 'public')),
+            publisher === undefined ? ws : and(eq(skills.visibility, 'public'), eq(publisherOfSkill, publisher)),
           ),
         )
-        // A minha tem precedência sobre uma pública homônima: sob a PK composta, o mesmo
-        // `skill_id` em dois inquilinos é o caso NORMAL, e sem ordenação a linha devolvida
-        // seria arbitrária.
-        .orderBy(desc(eq(skills.workspaceId, workspaceId)))
         .limit(1);
 
       const row = rows[0];
@@ -466,8 +477,17 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
         skill_id: row.skillId,
         instructions: row.instructions,
         execution: row.execution,
-        origin: row.workspaceId === workspaceId ? 'own' : 'public',
+        ...(row.workspaceId === workspaceId ? { origin: 'own' } : { origin: 'public', publisher: row.publisher }),
       };
+    },
+
+    async isPublicElsewhere(skillId) {
+      const rows = await db
+        .select({ skillId: skills.skillId })
+        .from(skills)
+        .where(and(eq(skills.skillId, skillId), eq(skills.visibility, 'public'), isNull(skills.deletedAt)))
+        .limit(1);
+      return rows.length > 0;
     },
 
     async listPaginated(pageSize, pageToken) {

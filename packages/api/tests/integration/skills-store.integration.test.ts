@@ -73,6 +73,16 @@ describeIntegration('skills + revisions stores (T3.2)', () => {
     expect(view?.name).toBe('Demo');
   });
 
+  it('updateMetadata refuses a deleted skill and leaves its record as it was', async () => {
+    const skills = createSkillsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
+    await skills.createWithRevision(newRev('demo'));
+    await skills.softDelete('demo', new Date(Date.now() + 60_000));
+
+    await expect(skills.updateMetadata('demo', { name: 'Renamed' })).rejects.toThrow('deleted');
+
+    expect((await getPool().query("SELECT name FROM skills WHERE skill_id = 'demo'")).rows).toEqual([{ name: 'Demo' }]);
+  });
+
   it('listPaginated is keyset-paginated and excludes deleted', async () => {
     const skills = createSkillsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     for (const id of ['a-skill', 'b-skill', 'c-skill']) {

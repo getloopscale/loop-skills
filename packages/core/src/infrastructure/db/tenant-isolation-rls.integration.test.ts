@@ -30,6 +30,8 @@ const APP_ROLE = 'skills_app_rls_test';
 const APP_PASSWORD = 'rls-test';
 const WS_A = 'ws-rls-a';
 const WS_B = 'ws-rls-b';
+/** Skills of workspace B by visibility; each has a current revision, an old one and embeddings. */
+const CATALOG = ['public', 'shared', 'private'] as const;
 
 let owner: pg.Pool;
 let restrictedRaw: pg.Pool;
@@ -70,6 +72,28 @@ suite('tenant isolation is enforced by PostgreSQL', () => {
       );
     }
 
+    const zeros = `[${Array.from({ length: 1536 }, () => 0).join(',')}]`;
+    for (const visibility of CATALOG) {
+      const id = `catalog-${visibility}`;
+      await owner.query(
+        `INSERT INTO skills (skill_id, workspace_id, name, description, visibility, latest_revision_id)
+         VALUES ($1, $2, $1, 'fixture', $3, $1 || '-current') ON CONFLICT DO NOTHING`,
+        [id, WS_B, visibility],
+      );
+      for (const revision of [`${id}-current`, `${id}-old`]) {
+        await owner.query(
+          `INSERT INTO skill_revisions (revision_id, workspace_id, skill_id, payload, content_hash, frontmatter)
+           VALUES ($1, $2, $3, '\\x00', $1, '{}') ON CONFLICT DO NOTHING`,
+          [revision, WS_B, id],
+        );
+        await owner.query(
+          `INSERT INTO embeddings (id, workspace_id, revision_id, skill_id, provider, model, dimensions, vector)
+           VALUES ($1, $2, $1, $3, 'stub', 'stub', 1536, $4::vector) ON CONFLICT DO NOTHING`,
+          [revision, WS_B, id, zeros],
+        );
+      }
+    }
+
     const appUri = uriForRole(PG_URI as string, APP_ROLE, APP_PASSWORD);
     restrictedRaw = new pg.Pool({ connectionString: appUri, max: 4 });
     scoped = tenantScopedPool(new pg.Pool({ connectionString: appUri, max: 4 }));
@@ -78,6 +102,8 @@ suite('tenant isolation is enforced by PostgreSQL', () => {
   afterAll(async () => {
     await restrictedRaw?.end();
     await scoped?.end();
+    await owner.query(`DELETE FROM skill_revisions WHERE skill_id LIKE 'catalog-%'`);
+    await owner.query(`DELETE FROM skills WHERE skill_id LIKE 'catalog-%'`);
     await owner.query(`DELETE FROM skills WHERE skill_id IN ($1, $2, $3)`, [
       `skill-${WS_A}`,
       `skill-${WS_B}`,
@@ -152,6 +178,69 @@ suite('tenant isolation is enforced by PostgreSQL', () => {
       [`skill-${WS_B}`],
     );
     expect(survivor.rows[0]?.description).toBe('fixture');
+  });
+
+  /** Rows of workspace B's catalog that a statement with no workspace predicate returns. */
+  const catalogRows = async (pool: pg.Pool): Promise<Record<string, string[]>> => {
+    const read = async (table: string, column: string): Promise<string[]> => {
+      const { rows } = await pool.query<{ found: string }>(
+        `SELECT ${column} AS found FROM ${table} WHERE skill_id LIKE 'catalog-%' ORDER BY 1`,
+      );
+      return rows.map((r) => r.found);
+    };
+    return {
+      skills: await read('skills', 'skill_id'),
+      revisions: await read('skill_revisions', 'revision_id'),
+      embeddings: await read('embeddings', 'revision_id'),
+    };
+  };
+
+  it('another workspace reads only the public skill and its current revision', async () => {
+    expect(await withWorkspaceScope(WS_A, () => catalogRows(scoped))).toEqual({
+      skills: ['catalog-public'],
+      revisions: ['catalog-public-current'],
+      embeddings: ['catalog-public-current'],
+    });
+  });
+
+  it('a connection with no workspace context reads no public skill either', async () => {
+    const nothing = { skills: [], revisions: [], embeddings: [] };
+    expect(await catalogRows(restrictedRaw)).toEqual(nothing);
+    const blank = await restrictedRaw.connect();
+    try {
+      await blank.query(`SELECT set_config('app.workspace_id', '', false)`);
+      const { rows } = await blank.query(`SELECT 1 FROM skills`);
+      expect(rows).toHaveLength(0);
+    } finally {
+      blank.release(true);
+    }
+  });
+
+  it('a deleted public skill leaves the catalog', async () => {
+    await owner.query(`UPDATE skills SET deleted_at = now() WHERE skill_id = 'catalog-public'`);
+    try {
+      expect(await withWorkspaceScope(WS_A, () => catalogRows(scoped))).toEqual({
+        skills: [],
+        revisions: [],
+        embeddings: [],
+      });
+    } finally {
+      await owner.query(`UPDATE skills SET deleted_at = NULL WHERE skill_id = 'catalog-public'`);
+    }
+  });
+
+  it('a public skill of another workspace cannot be changed, locked or deleted', async () => {
+    const counts = await withWorkspaceScope(WS_A, async () => {
+      const affected: Record<string, number> = {};
+      for (const table of ['skills', 'skill_revisions', 'embeddings']) {
+        const where = `WHERE skill_id = 'catalog-public'`;
+        affected[`update ${table}`] = (await scoped.query(`UPDATE ${table} SET create_time = now() ${where}`)).rowCount ?? 0;
+        affected[`lock ${table}`] = (await scoped.query(`SELECT 1 FROM ${table} ${where} FOR UPDATE`)).rowCount ?? 0;
+        affected[`delete ${table}`] = (await scoped.query(`DELETE FROM ${table} ${where}`)).rowCount ?? 0;
+      }
+      return affected;
+    });
+    expect(Object.values(counts)).toEqual(Array.from({ length: 9 }, () => 0));
   });
 
   it('the credential table stays readable without a scope, and that is deliberate', async () => {

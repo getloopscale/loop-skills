@@ -24,6 +24,7 @@ export {
   type QueryExecutor,
   RetrieverError,
   ParamBuilder,
+  publisherSql,
   createVectorRetriever,
   type VectorRetrieverDeps,
   createKeywordRetriever,

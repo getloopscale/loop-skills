@@ -21,7 +21,7 @@
     "test:workflows": "vitest run --config vitest.workflows.config.ts",
     "test:repo": "vitest run --config vitest.workflows.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "db:migrate": "pnpm --filter loopscale-skills db:migrate"
+    "db:migrate": "tsx packages/core/scripts/migrate.mts"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

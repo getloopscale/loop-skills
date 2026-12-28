@@ -45,6 +45,11 @@ export interface RetrievedSkill {
    * publicou do que veio de fora — e essa é a decisão que ele precisa tomar.
    */
   readonly origin?: 'own' | 'public';
+  /**
+   * Who published it, when `origin` is `public`. Ids are unique inside a workspace only, so any
+   * publisher can use the id of another. Pass this back to load the instructions of the skill.
+   */
+  readonly publisher?: string;
   /** Eixo de descoberta declarado por quem publicou (M23). Texto livre. */
   readonly category?: string;
   /**
@@ -88,7 +93,8 @@ export interface SkillRetriever {
 
 /** Minimal SQL executor port — the api wires a pg-pool-backed implementation. */
 export interface QueryExecutor {
-  query<T>(sql: string, params: readonly unknown[]): Promise<T[]>;
+  /** `settings` are PostgreSQL settings that hold for this query only. */
+  query<T>(sql: string, params: readonly unknown[], settings?: Readonly<Record<string, string>>): Promise<T[]>;
 }
 
 /** Typed retriever error (never leaks secrets). */

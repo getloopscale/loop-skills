@@ -105,7 +105,9 @@ describeIntegration('M24 — carga remota das instruções', () => {
     await semear(ALHEIO, 'publica', '# corpo publico\n');
     await getPool().query("UPDATE skills SET visibility='public' WHERE workspace_id=$1", [ALHEIO]);
 
-    const res = await appDe(MEU).request('/v1/skills/publica/instructions');
+    const found = await appDe(MEU).request('/v1/skills:retrieve?query=X&strategy=keyword');
+    const { results } = (await found.json()) as { results: { publisher: string }[] };
+    const res = await appDe(MEU).request(`/v1/skills/publica/instructions?publisher=${results[0]?.publisher ?? ''}`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { origin: string; instructions: string };
     expect(body.origin).toBe('public');

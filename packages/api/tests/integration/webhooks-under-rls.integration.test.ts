@@ -74,7 +74,7 @@ describeIntegration('webhooks of a non-default workspace under row-level securit
     sender = new RecordingSender();
     webhooks = buildWebhookPipeline({ pool, queue: boss, sender, logger: createNoopLogger() });
     const handlers = buildWorkerHandlers(pool, createNoopLogger(), webhooks.onTerminal);
-    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
+    registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
     await registerWebhookWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, deliveryHandler: webhooks.deliveryHandler, dlqHandler: webhooks.dlqHandler });
     app = createApp({
       pool,

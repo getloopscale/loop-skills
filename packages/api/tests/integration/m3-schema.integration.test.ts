@@ -43,10 +43,12 @@ describeIntegration('M3 schema: pgvector embeddings table + HNSW index (T2.1)', 
     expect(Number(q.rows[0]?.score)).toBeCloseTo(1.0, 5);
   });
 
-  it('has the HNSW cosine index on embeddings.vector', async () => {
+  it('has the HNSW cosine index on the public vectors, and no other vector index', async () => {
     const idx = await getPool().query<{ indexdef: string }>(
-      `SELECT indexdef FROM pg_indexes WHERE tablename = 'embeddings' AND indexname = 'embeddings_vector_hnsw'`,
+      `SELECT indexdef FROM pg_indexes WHERE tablename = 'embeddings' AND indexdef LIKE '%USING hnsw%'`,
     );
+    expect(idx.rows).toHaveLength(1);
+    expect(idx.rows[0]?.indexdef).toMatch(/WHERE in_public_catalog/i);
     expect(idx.rows[0]?.indexdef).toMatch(/USING hnsw/i);
     expect(idx.rows[0]?.indexdef).toMatch(/vector_cosine_ops/i);
   });

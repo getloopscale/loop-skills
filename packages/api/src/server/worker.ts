@@ -7,6 +7,7 @@ import {
 } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
+import { type SkillArchives } from './archives/skill-archives.js';
 import { type Logger } from './logger.js';
 import { SkillAlreadyExistsError } from './persistence/pg-errors.js';
 import {
@@ -16,6 +17,7 @@ import {
   MAX_SKILL_RETRY,
   type UpdateSkillJobData,
 } from './queue/queue.js';
+import { JobNotReadyError, workBatches } from './queue/work-batches.js';
 import { type OperationsStore } from './store/operations-store.js';
 import { type SkillsStore } from './store/skills-store.js';
 
@@ -57,6 +59,8 @@ export interface WorkerDeps {
    */
   readonly skillsStoreFor: (workspaceId: string) => SkillsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
+  /** The bucket of the skill archives. Absent, the zip comes in the job. */
+  readonly archives?: SkillArchives;
   readonly logger: Logger;
   readonly onTerminal?: OnOperationTerminal;
 }
@@ -126,6 +130,13 @@ async function runOperationJobInScope(
   if (op.state === 'ACTIVE' || op.state === 'FAILED') {
     return; // idempotent no-op — already terminal (safe under retry)
   }
+  // Several replicas take jobs, a failed one goes back behind the next, and a request can enqueue
+  // its job before one accepted earlier. Without this the older of two updates could be applied
+  // last and stay as the current version. The job goes back to the queue instead of waiting here,
+  // because the one it waits for may need this worker.
+  if (await deps.operationsStoreFor(workspaceId).hasEarlierInProgress(operationId)) {
+    throw new JobNotReadyError(`an earlier operation on ${skillId} has not ended`);
+  }
 
   try {
     await action();
@@ -148,6 +159,31 @@ async function runOperationJobInScope(
   }
 }
 
+/**
+ * The zip of a job and its key in the bucket. A job enqueued before the bucket was configured
+ * brings the zip itself, which is uploaded here.
+ *
+ * The zip is written to the database too until the release that drops the column, so the
+ * previous version can still serve every skill if this one is rolled back.
+ */
+async function archiveOf(
+  deps: WorkerDeps,
+  workspaceId: string,
+  data: { readonly archive_key?: string; readonly payload_b64?: string },
+  contentHash: string,
+): Promise<{ payload: Buffer; archiveKey?: string }> {
+  if (data.archive_key !== undefined) {
+    if (deps.archives === undefined) {
+      throw new Error('the job refers to a file in the bucket, and this worker has none configured (LOOPSKILLS_S3_BUCKET)');
+    }
+    return { payload: await deps.archives.read(data.archive_key, contentHash), archiveKey: data.archive_key };
+  }
+  if (data.payload_b64 === undefined) throw new NonRetriableOperationError('missing_archive', 'the job carries no skill archive');
+  const payload = Buffer.from(data.payload_b64, 'base64');
+  if (deps.archives === undefined) return { payload };
+  return { payload, archiveKey: await deps.archives.upload(workspaceId, payload, contentHash) };
+}
+
 export function createCreateSkillHandler(
   deps: WorkerDeps,
 ): (data: CreateSkillJobData, retryCount: number) => Promise<void> {
@@ -160,7 +196,7 @@ export function createCreateSkillHandler(
         ...(data.category !== undefined ? { category: data.category } : {}),
         ...(data.execution !== undefined ? { execution: data.execution } : {}),
         ...(data.version !== undefined ? { version: data.version } : {}),
-        payload: Buffer.from(data.payload_b64, 'base64'),
+        ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
         contentHash: data.content_hash,
         frontmatter: data.frontmatter,
         skillMd: data.skill_md,
@@ -189,12 +225,12 @@ export function createUpdateSkillHandler(
       // a fronteira aceitava e a revisão não mudava, sem erro em lugar nenhum.
       if (
         (data.mask.includes('zippedFilesystem') || data.mask.includes('skillMd')) &&
-        data.payload_b64 !== undefined &&
+        (data.archive_key !== undefined || data.payload_b64 !== undefined) &&
         data.content_hash !== undefined &&
         data.frontmatter !== undefined
       ) {
         await deps.skillsStoreFor(jobWorkspace(data)).addRevision(data.skill_id, {
-          payload: Buffer.from(data.payload_b64, 'base64'),
+          ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
           contentHash: data.content_hash,
           frontmatter: data.frontmatter,
           skillMd: data.skill_md ?? '',
@@ -229,40 +265,32 @@ export interface RegisterWorkerDeps {
    * cadence; integration tests pass pg-boss's floor (0.5) so each queue hop waits less.
    */
   readonly pollingIntervalSeconds?: number;
+  /** Database schema of the queue, when it is not the default one of pg-boss. */
+  readonly queueSchema?: string;
 }
 
-function retryCountOf(job: { retryCount?: number }): number {
-  return job.retryCount ?? 0;
-}
+/**
+ * Publishes handled at the same time by one replica. Each holds a package in memory, up to
+ * 35 MB, and one database connection.
+ */
+const OPERATION_BATCH_SIZE = 4;
 
-/** Register the create/update/delete consumers (pg-boss v10 batch arrays). */
-export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
-  const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
-  await deps.queue.work<CreateSkillJobData>(
-    JOB_NAMES.CREATE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.createHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
-  await deps.queue.work<UpdateSkillJobData>(
-    JOB_NAMES.UPDATE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.updateHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
-  await deps.queue.work<DeleteSkillJobData>(
-    JOB_NAMES.DELETE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.deleteHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
+/** Registers the create, update and delete consumers. Returns the step that stops them. */
+export function registerWorker(deps: RegisterWorkerDeps): () => Promise<void> {
+  const options = {
+    pollingIntervalSeconds: deps.pollingIntervalSeconds ?? 1,
+    batchSize: OPERATION_BATCH_SIZE,
+    // Two updates of one skill must land in the order they were accepted.
+    orderKey: (data: { readonly workspaceId?: string; readonly skill_id: string }): string =>
+      `${jobWorkspace(data)}/${data.skill_id}`,
+    ...(deps.queueSchema !== undefined ? { queueSchema: deps.queueSchema } : {}),
+  };
+  const stops = [
+    workBatches<CreateSkillJobData>(deps.queue, JOB_NAMES.CREATE_SKILL, options, deps.createHandler),
+    workBatches<UpdateSkillJobData>(deps.queue, JOB_NAMES.UPDATE_SKILL, options, deps.updateHandler),
+    workBatches<DeleteSkillJobData>(deps.queue, JOB_NAMES.DELETE_SKILL, options, deps.deleteHandler),
+  ];
+  return async () => {
+    await Promise.all(stops.map((stop) => stop()));
+  };
 }

@@ -147,6 +147,9 @@ export const skills = pgTable(
     // O filtro por categoria roda ANTES da busca semântica e sempre sob o inquilino —
     // um índice só em `category` seria varrido para todo tenant.
     index('skills_workspace_category_idx').on(t.workspaceId, t.category),
+    index('skills_public_catalog_idx')
+      .on(t.skillId, t.workspaceId)
+      .where(sql`${t.visibility} = 'public' AND ${t.deletedAt} IS NULL`),
   ],
 );
 
@@ -164,6 +167,8 @@ export const skillRevisions = pgTable(
     skillId: text('skill_id').notNull(),
     payload: bytea('payload').notNull(),
     contentHash: text('content_hash').notNull(),
+    /** Key of the zip in the bucket (migration 0023). Null while it is only in `payload`. */
+    archiveKey: text('archive_key'),
     /** Versão semântica declarada no SKILL.md (M19). Nula nas revisões anteriores ao M19. */
     version: text('version'),
     frontmatter: jsonb('frontmatter').notNull(),
@@ -208,16 +213,17 @@ export const embeddings = pgTable(
     dimensions: integer('dimensions').notNull(),
     vector: vector('vector').notNull(),
     createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+    /** The current revision of a public skill. Kept by triggers (migration 0024). */
+    inPublicCatalog: boolean('in_public_catalog').notNull().default(false),
   },
   (t) => [
     uniqueIndex('embeddings_revision_provider_model_uq').on(t.revisionId, t.provider, t.model),
-    // O HNSW indexa APENAS o vetor — pgvector não aceita coluna de filtro liderando um
-    // índice ANN. O recorte do inquilino depende deste B-tree, que o planner combina com a
-    // busca vetorial. É exatamente aqui que mora o risco de recall medido em T5.1:
-    // pre-filter preserva recall mas pode abandonar o HNSW; post-filter usa o índice e
-    // derruba o recall.
+    // The vectors of one workspace are compared one by one, which is exact. The public ones,
+    // which every workspace searches, have an approximate index of their own.
     index('embeddings_workspace_idx').on(t.workspaceId),
-    index('embeddings_vector_hnsw').using('hnsw', t.vector.op('vector_cosine_ops')),
+    index('embeddings_public_hnsw')
+      .using('hnsw', t.vector.op('vector_cosine_ops'))
+      .where(sql`${t.inPublicCatalog}`),
   ],
 );
 
@@ -252,6 +258,9 @@ export const operations = pgTable(
       .on(t.workspaceId, t.idempotencyKey)
       .where(sql`${t.idempotencyKey} IS NOT NULL`),
     index('operations_workspace_idx').on(t.workspaceId),
+    index('operations_in_progress_idx')
+      .on(t.workspaceId, t.skillId)
+      .where(sql`${t.state} IN ('CREATING', 'UPDATING', 'DELETING')`),
   ],
 );
 
@@ -313,6 +322,53 @@ export type OperationRow = typeof operations.$inferSelect;
 export const webhookWorkspaces = pgTable('webhook_workspaces', {
   workspaceId: text('workspace_id').primaryKey(),
   createTime: timestamp('create_time', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Current revisions that still need a vector. Holds ids only and sits outside row-level
+ * security, because the worker that empties it serves every workspace (migration 0020).
+ */
+export const embeddingBacklog = pgTable('embedding_backlog', {
+  revisionId: text('revision_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  skillId: text('skill_id').notNull(),
+});
+
+/**
+ * Webhook deliveries that are neither delivered nor failed, maintained by a trigger on
+ * `webhook_deliveries` (migration 0022). Ids and times only, outside row-level security.
+ */
+export const webhookPendingDeliveries = pgTable('webhook_pending_deliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  createTime: timestamp('create_time', { withTimezone: true }).notNull(),
+  enqueuedAt: timestamp('enqueued_at', { withTimezone: true }),
+});
+
+/**
+ * Every skill archive in the bucket (migration 0023). `delete_after` is null while a version
+ * uses the file; triggers maintain it. Outside row-level security.
+ */
+export const storedArchives = pgTable('stored_archives', {
+  objectKey: text('object_key').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  deleteAfter: timestamp('delete_after', { withTimezone: true }),
+  deleting: boolean('deleting').notNull().default(false),
+});
+
+/** Versions whose archive is not in the bucket yet (migration 0023). */
+export const archiveBacklog = pgTable('archive_backlog', {
+  revisionId: text('revision_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  /** When a worker took it. */
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+});
+
+/** Requests counted per principal or token in the current window (migration 0021). */
+export const requestCounters = pgTable('request_counters', {
+  bucketKey: text('bucket_key').primaryKey(),
+  count: integer('count').notNull(),
+  resetsAt: timestamp('resets_at', { withTimezone: true }).notNull(),
 });
 
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;

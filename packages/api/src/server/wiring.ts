@@ -2,6 +2,7 @@ import { type AuthVerifier, tenantScopedPool, type WebhookSender } from 'loopsca
 import { type Pool } from 'pg';
 import type PgBoss from 'pg-boss';
 
+import { type SkillArchives } from './archives/skill-archives.js';
 import { createApiKeyVerifier } from './auth/api-key-verifier.js';
 import { createDb } from './db.js';
 import { createJsonLogger, type Logger } from './logger.js';
@@ -12,8 +13,9 @@ import {
 } from './queue/queue.js';
 import { createApiKeysStore } from './store/api-keys-store.js';
 import { createOperationsStore } from './store/operations-store.js';
+import { createPendingDeliveriesStore } from './store/pending-deliveries-store.js';
 import { createSkillsStore } from './store/skills-store.js';
-import { createWebhookEndpointsStore, listWebhookWorkspaces } from './store/webhook-endpoints-store.js';
+import { createWebhookEndpointsStore } from './store/webhook-endpoints-store.js';
 import {
   createWebhookDeliveryHandler,
   createWebhookDlqHandler,
@@ -43,6 +45,7 @@ export function buildWorkerHandlers(
   pool: Pool,
   logger: Logger = createJsonLogger(),
   onTerminal?: OnOperationTerminal,
+  archives?: SkillArchives,
 ): WorkerHandlers {
   // Scoped: every job opens the scope of its own workspace (see `runOperationJob`), and only
   // this pool turns that scope into `app.workspace_id`, which the RLS policies read.
@@ -52,6 +55,7 @@ export function buildWorkerHandlers(
     skillsStoreFor: (ws: string) => createSkillsStore(db, ws),
     operationsStoreFor: (ws: string) => createOperationsStore(db, ws),
     logger,
+    ...(archives !== undefined ? { archives } : {}),
     ...(onTerminal !== undefined ? { onTerminal } : {}),
   };
   return {
@@ -105,7 +109,7 @@ export function buildWebhookPipeline(deps: WebhookPipelineDeps): WebhookPipeline
     deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor, sender: deps.sender, logger: deps.logger }),
     dlqHandler: createWebhookDlqHandler({ endpointsStoreFor, logger: deps.logger }),
     reconciler: createWebhookReconciler({
-      listWorkspaces: () => listWebhookWorkspaces(rawDb),
+      pending: createPendingDeliveriesStore(rawDb),
       endpointsStoreFor,
       queue: deps.queue,
       logger: deps.logger,

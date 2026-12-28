@@ -50,7 +50,7 @@ describeIntegration('M1 skill ingestion E2E (T4)', () => {
   beforeAll(async () => {
     boss = await startBoss();
     const handlers = buildWorkerHandlers(getPool(), createNoopLogger());
-    await registerWorker({
+    registerWorker({
       queue: boss,
       pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,
       createHandler: handlers.createHandler,

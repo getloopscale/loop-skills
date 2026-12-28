@@ -3,6 +3,7 @@ import type PgBoss from 'pg-boss';
 
 import { type Logger } from '../logger.js';
 import { JOB_NAMES, type WebhookDeliveryJobData, WEBHOOK_DELIVERY_DLQ_QUEUE_NAME } from '../queue/queue.js';
+import { workBatches } from '../queue/work-batches.js';
 import { type WebhookEndpointsStore } from '../store/webhook-endpoints-store.js';
 import { type Clock, systemClock } from '../time/clock.js';
 
@@ -121,6 +122,9 @@ export function createWebhookDlqHandler(deps: Pick<WebhookDeliveryDeps, 'endpoin
   };
 }
 
+/** Deliveries sent at the same time by one replica. Most of each is the receiver's latency. */
+const DELIVERY_BATCH_SIZE = 20;
+
 export interface RegisterWebhookWorkerDeps {
   readonly queue: PgBoss;
   readonly deliveryHandler: WebhookDeliveryHandler;
@@ -133,17 +137,14 @@ export interface RegisterWebhookWorkerDeps {
 }
 
 /** Register the webhook-delivery consumer + its dead-letter consumer. */
-export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Promise<void> {
+export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Promise<() => Promise<void>> {
   const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
-  await deps.queue.work<WebhookDeliveryJobData>(
+  const stop = workBatches<WebhookDeliveryJobData>(
+    deps.queue,
     JOB_NAMES.WEBHOOK_DELIVERY,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.deliveryHandler(job.data);
-      }
-    },
+    { pollingIntervalSeconds, batchSize: DELIVERY_BATCH_SIZE },
+    (data) => deps.deliveryHandler(data),
   );
   await deps.queue.work<WebhookDeliveryJobData>(
     WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
@@ -154,4 +155,5 @@ export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Pr
       }
     },
   );
+  return stop;
 }

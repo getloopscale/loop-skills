@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { createSecretlintScanner, createYauzlPayloadValidator } from 'loopscale-skills/validators';
 import { startTestRegistry, type TestRegistry } from 'loopskills-api/testkit';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { extractZipTo } from '../../src/commands/extract-zip.js';
 import { runInstall } from '../../src/commands/install.js';
@@ -173,3 +173,56 @@ describeIt('M26 DoD #4 — publicar → INSTALAR → o arquivo executável no ru
   }, 60_000);
 });
 
+describeIt('installing from a signed address of the bucket', () => {
+  let reg: TestRegistry;
+  let source: string;
+  let skillsDir: string;
+  const lines: string[] = [];
+  const out = (line: string): void => { lines.push(line); };
+
+  beforeAll(async () => {
+    reg = await startTestRegistry(PG_URI, {
+      s3Endpoint: process.env['LOOPSKILLS_TEST_S3_ENDPOINT'] ?? 'http://127.0.0.1:7079',
+    });
+  });
+  beforeEach(async () => {
+    await reg.truncate();
+    lines.length = 0;
+    source = await mkdtemp(join(tmpdir(), 'skill-src-'));
+    skillsDir = await mkdtemp(join(tmpdir(), 'skills-'));
+    await writeFile(join(source, 'SKILL.md'), '---\nname: from-bucket\ndescription: comes from the bucket\nexecution: local\n---\n# from-bucket\n');
+    const target = { command: 'publish', path: source, registry: reg.url, skillId: 'from-bucket' } as const;
+    expect(await runPublish(target, { validation, out, fetch: globalThis.fetch }), lines.join('\n')).toBe(0);
+    let status = 0;
+    for (let i = 0; i < 200 && status !== 200; i++) {
+      status = (await fetch(`${reg.url}/v1/skills/from-bucket`)).status;
+      if (status !== 200) await sleep(50);
+    }
+    expect(status).toBe(200);
+  });
+  afterEach(async () => {
+    await rm(source, { recursive: true, force: true });
+    await rm(skillsDir, { recursive: true, force: true });
+  });
+  afterAll(async () => {
+    await reg.stop();
+  });
+
+  // With a key, so the test sees that it is not sent on to the bucket, which would refuse it.
+  const install = (): Promise<number> =>
+    runInstall('from-bucket', { out, fetch: globalThis.fetch, registry: reg.url, auth: 'a-key', extract: extractZipTo, skillsDir });
+
+  it('writes the published files', async () => {
+    expect(await install(), lines.join('\n')).toBe(0);
+    expect(await readFile(join(skillsDir, 'from-bucket', 'SKILL.md'), 'utf8')).toContain('comes from the bucket');
+  });
+
+  it('refuses a file with another hash and writes nothing', async () => {
+    await reg.corruptArchives();
+
+    expect(await install()).toBe(1);
+
+    expect(lines.join('\n')).toContain('integrity check failed');
+    await expect(stat(join(skillsDir, 'from-bucket'))).rejects.toThrow('ENOENT');
+  });
+});

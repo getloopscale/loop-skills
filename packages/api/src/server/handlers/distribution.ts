@@ -3,46 +3,9 @@ import { type Hono } from 'hono';
 import { withWorkspaceScope } from 'loopscale-skills';
 
 import { type Db } from '../db.js';
+import { type RequestCounter } from '../middleware/request-counter.js';
 import { type AppEnv } from '../principal-context.js';
 import { type DistributionGrant, createDistributionResolver } from '../store/bundles-store.js';
-
-/** Contador de quota por token — janela fixa em memória, como o rate limiter do M17. */
-/**
- * Acima disto a varredura de buckets vencidos roda. Bem acima do número de credenciais ativas
- * que um publisher real tem, para que o caminho quente quase nunca a pague.
- */
-export const DESPEJO_ACIMA_DE = 4096;
-
-/**
- * Remove os buckets já vencidos, quando a tabela passa do limiar.
- *
- * Função pura e exportada porque é a única forma honesta de testá-la: disparar o despejo por
- * requisições exigiria 4096 chamadas, e um teste desses seria lento e frágil o bastante para
- * ser desligado no primeiro dia ruim.
- *
- * Varre em lote e não a cada requisição: percorrer o mapa inteiro no caminho quente trocaria
- * um vazamento lento por uma latência constante, que é pior.
- */
-export function despejarVencidos(
-  buckets: Map<string, QuotaBucket>,
-  agora: number,
-  limiar: number = DESPEJO_ACIMA_DE,
-): number {
-  if (buckets.size <= limiar) return 0;
-  let removidos = 0;
-  for (const [k, v] of buckets) {
-    if (agora >= v.resetAt) {
-      buckets.delete(k);
-      removidos += 1;
-    }
-  }
-  return removidos;
-}
-
-interface QuotaBucket {
-  count: number;
-  resetAt: number;
-}
 
 export interface DistributionRoutesDeps {
   /**
@@ -77,8 +40,8 @@ export interface DistributionRoutesDeps {
   /** Quota padrão por token, quando o token não declara a própria. */
   readonly defaultQuota: number;
   readonly windowMs: number;
-  readonly now?: () => number;
-  /** Store de adoção escopado ao publisher (M21). */
+  /** Counts requests per token, shared by every replica. */
+  readonly counter: RequestCounter;
 }
 
 /**
@@ -91,37 +54,17 @@ export interface DistributionRoutesDeps {
  */
 export function registerDistributionRoutes(app: Hono<AppEnv>, deps: DistributionRoutesDeps): void {
   const resolver = createDistributionResolver(deps.db);
-  const now = deps.now ?? (() => Date.now());
-  const buckets = new Map<string, QuotaBucket>();
 
-  /** Extrai e resolve o token, ou devolve `null` (o chamador responde 404). */
   const grantFrom = async (auth: string | undefined): Promise<DistributionGrant | null> => {
     const m = /^bearer (.*)$/is.exec(auth ?? '');
     const token = m?.[1];
     return token === undefined ? null : resolver.resolve(token);
   };
 
-  /** `true` quando a requisição cabe na quota. */
-  const withinQuota = (grant: DistributionGrant): { ok: boolean; retryAfter: number } => {
+  const withinQuota = async (grant: DistributionGrant): Promise<{ ok: boolean; retryAfter: number }> => {
     const limit = grant.quotaPerWindow ?? deps.defaultQuota;
-    const t = now();
-    let b = buckets.get(grant.tokenId);
-    if (b === undefined || t >= b.resetAt) {
-      b = { count: 0, resetAt: t + deps.windowMs };
-      buckets.set(grant.tokenId, b);
-    }
-    b.count += 1;
-
-    // DESPEJO dos buckets vencidos. Sem isto o `Map` guarda uma entrada por token JÁ VISTO e
-    // nunca a remove: com um milhão de credenciais ao longo da vida do processo são dezenas
-    // de MB retidos sem uso — um vazamento lento, do tipo que só aparece como reinício
-    // periódico que ninguém sabe explicar.
-    //
-    // Varre em lote e não a cada requisição: percorrer o mapa inteiro no caminho quente
-    // trocaria um vazamento lento por uma latência constante, que é pior.
-    despejarVencidos(buckets, t);
-
-    return { ok: b.count <= limit, retryAfter: Math.max(1, Math.ceil((b.resetAt - t) / 1000)) };
+    const { count, resetsInMs } = await deps.counter.hit(`quota:${grant.tokenId}`, limit, deps.windowMs);
+    return { ok: count <= limit, retryAfter: Math.max(1, Math.ceil(resetsInMs / 1000)) };
   };
 
   app.get('/v1/distribution/bundle', async (c) => {
@@ -131,7 +74,7 @@ export function registerDistributionRoutes(app: Hono<AppEnv>, deps: Distribution
     // alheios por tentativa — mesmo contrato de enumeração do M11.
     if (grant === null) return c.json({ error: 'not_found' }, 404);
 
-    const quota = withinQuota(grant);
+    const quota = await withinQuota(grant);
     if (!quota.ok) {
       // `Retry-After` pelo mesmo motivo do M17: sem ele o cliente retenta na hora e o limite
       // vira amplificador de carga. Aqui é ainda mais grave — quem retenta é o cliente de

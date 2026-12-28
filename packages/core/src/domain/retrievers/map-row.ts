@@ -7,6 +7,7 @@ interface Row {
   score: number | string;
   /** `own` | `public` (M14) — ausente nos retrievers que ainda não a projetam. */
   origin?: string;
+  readonly publisher?: unknown;
   readonly category?: unknown;
   readonly execution?: unknown;
 }
@@ -21,10 +22,11 @@ export async function runRetrieveQuery(
   executor: QueryExecutor,
   sql: string,
   params: readonly unknown[],
+  settings?: Readonly<Record<string, string>>,
 ): Promise<RetrievedSkill[]> {
   let rows: Row[];
   try {
-    rows = await executor.query<Row>(sql, params);
+    rows = await executor.query<Row>(sql, params, settings);
   } catch (err) {
     throw new RetrieverError('retrieve query failed', err, {});
   }
@@ -36,6 +38,7 @@ export async function runRetrieveQuery(
     // retrievers, e forçar um default aqui inventaria procedência para uma linha que não a
     // declarou.
     ...(r.origin === 'own' || r.origin === 'public' ? { origin: r.origin } : {}),
+    ...(typeof r.publisher === 'string' ? { publisher: r.publisher } : {}),
     // Só entram quando a consulta os projeta — o híbrido combina dois retrievers, e um
     // default aqui inventaria categoria para uma linha que não a declarou.
     ...(typeof r.category === 'string' && r.category !== '' ? { category: r.category } : {}),

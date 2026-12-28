@@ -1,7 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
-import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider } from 'loopscale-skills';
+import { assertEmbeddingDim, DEFAULT_WORKSPACE_ID, type EmbeddingProvider, withWorkspaceScope } from 'loopscale-skills';
+import { embeddingBacklog } from 'loopscale-skills/db';
 import type PgBoss from 'pg-boss';
 
+import { type Db } from '../db.js';
 import { type Logger } from '../logger.js';
 import {
   type EmbedSkillJobData,
@@ -10,6 +12,7 @@ import {
   EMBED_SKILL_SINGLETON_SECONDS,
   JOB_NAMES,
 } from '../queue/queue.js';
+import { workBatches } from '../queue/work-batches.js';
 import { type EmbeddingsStore, embedSourceText } from '../store/embeddings-store.js';
 import { type OnOperationTerminal } from '../worker.js';
 
@@ -36,31 +39,41 @@ export type EmbedSkillHandler = (data: EmbedSkillJobData) => Promise<void>;
  * or has no revision is a no-op (nothing to index).
  */
 export function createEmbedSkillHandler(deps: EmbedWorkerDeps): EmbedSkillHandler {
-  return async (data) => {
-    // O inquilino vem do JOB, não de um contexto — o worker roda fora da requisição.
-    // Ausente = job enfileirado antes do M11, que pertence à ponte legada.
-    const store = deps.embeddingsStoreFor(data.workspaceId ?? DEFAULT_WORKSPACE_ID);
-    const source = await store.getEmbedSourceByRevision(data.revision_id);
-    if (source === undefined) {
-      return; // revision/skill gone / soft-deleted — nothing to embed
-    }
-    const vector = await deps.embedder.embed(embedSourceText(source));
-    assertEmbeddingDim(vector); // fail-fast: a provider that diverges throws, no write
-
-    await store.upsert({
-      id: `emb_${createId()}`,
-      revisionId: source.revisionId,
-      skillId: source.skillId,
-      provider: deps.embedder.provider,
-      model: deps.embedder.model,
-      dimensions: vector.length,
-      vector,
-    });
-    deps.logger.info(
-      { skill_id: data.skill_id, revision_id: source.revisionId, provider: deps.embedder.provider },
-      'skill embedded',
-    );
+  // The workspace comes from the job: a worker has no request to take it from, and the
+  // scoped pool refuses any statement outside a scope. A job without one was enqueued
+  // before jobs carried it and belongs to the legacy workspace.
+  return (data) => {
+    const workspaceId = data.workspaceId ?? DEFAULT_WORKSPACE_ID;
+    return withWorkspaceScope(workspaceId, () => embedRevision(deps, workspaceId, data));
   };
+}
+
+async function embedRevision(
+  deps: EmbedWorkerDeps,
+  workspaceId: string,
+  data: EmbedSkillJobData,
+): Promise<void> {
+  const store = deps.embeddingsStoreFor(workspaceId);
+  const source = await store.getEmbedSourceByRevision(data.revision_id);
+  if (source === undefined) {
+    return; // revision/skill gone / soft-deleted — nothing to embed
+  }
+  const vector = await deps.embedder.embed(embedSourceText(source));
+  assertEmbeddingDim(vector); // fail-fast: a provider that diverges throws, no write
+
+  await store.upsert({
+    id: `emb_${createId()}`,
+    revisionId: source.revisionId,
+    skillId: source.skillId,
+    provider: deps.embedder.provider,
+    model: deps.embedder.model,
+    dimensions: vector.length,
+    vector,
+  });
+  deps.logger.info(
+    { skill_id: data.skill_id, revision_id: source.revisionId, provider: deps.embedder.provider },
+    'skill embedded',
+  );
 }
 
 /**
@@ -94,9 +107,14 @@ export function createEmbedEnqueuer(deps: {
   };
 }
 
+/** Embeddings requested at the same time by one replica. Most of each is the provider's latency. */
+const EMBED_BATCH_SIZE = 20;
+
 export interface RegisterEmbedWorkerDeps {
   readonly queue: PgBoss;
   readonly handler: EmbedSkillHandler;
+  /** Raw pool, for `embedding_backlog`, which sits outside row-level security. */
+  readonly db: Db;
   readonly logger: Logger;
   /**
    * How often an idle consumer polls for new jobs, in seconds. Defaults to the production
@@ -106,30 +124,31 @@ export interface RegisterEmbedWorkerDeps {
 }
 
 /**
- * Register the embed_skill consumer + its dead-letter consumer. The DLQ handler
- * makes a permanently-failing embed OBSERVABLE (e.g. a mis-dimensioned provider):
- * the skill is recoverable via re-PATCH, but the failure must not be silent.
+ * Registers the embed_skill consumer and its dead-letter consumer. A skill whose embedding ran
+ * out of retries goes back to `embedding_backlog`, so it gets its vector once the provider
+ * recovers from an outage longer than the retries.
  */
-export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<void> {
+export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<() => Promise<void>> {
   const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
-  await deps.queue.work<EmbedSkillJobData>(
+  const stop = workBatches<EmbedSkillJobData>(
+    deps.queue,
     JOB_NAMES.EMBED_SKILL,
-    { pollingIntervalSeconds },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.handler(job.data);
-      }
-    },
+    { pollingIntervalSeconds, batchSize: EMBED_BATCH_SIZE },
+    (data) => deps.handler(data),
   );
   await deps.queue.work<EmbedSkillJobData>(
     EMBED_SKILL_DLQ_QUEUE_NAME,
     { pollingIntervalSeconds: deadLetterPollingIntervalSeconds },
-    (jobs) => {
-      for (const job of jobs) {
-        deps.logger.error({ skill_id: job.data.skill_id }, 'embed_skill dead-lettered (retries exhausted) — skill has no embedding');
+    async (jobs) => {
+      for (const { data } of jobs) {
+        deps.logger.error({ skill_id: data.skill_id }, 'skill not embedded after every retry, it is tried again later');
+        await deps.db
+          .insert(embeddingBacklog)
+          .values({ revisionId: data.revision_id, workspaceId: data.workspaceId ?? DEFAULT_WORKSPACE_ID, skillId: data.skill_id })
+          .onConflictDoNothing();
       }
-      return Promise.resolve();
     },
   );
+  return stop;
 }

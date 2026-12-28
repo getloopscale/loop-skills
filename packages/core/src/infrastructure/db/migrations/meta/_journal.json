@@ -134,6 +134,55 @@
       "when": 1785944000003,
       "tag": "0018_webhook_workspaces_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1785944000004,
+      "tag": "0019_public_catalog_read",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1785944000005,
+      "tag": "0020_embedding_backlog",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1785944000006,
+      "tag": "0021_request_counters",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1785944000007,
+      "tag": "0022_webhook_pending_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1785944000008,
+      "tag": "0023_archives_in_object_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1785944000009,
+      "tag": "0024_public_vector_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1785944000010,
+      "tag": "0025_publisher_salt",
+      "breakpoints": true
     }
   ]
 }

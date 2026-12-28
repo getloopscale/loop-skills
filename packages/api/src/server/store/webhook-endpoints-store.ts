@@ -1,6 +1,6 @@
 import { type WebhookEndpoint, type WebhookEventType } from 'loopscale-skills/contract';
 import { type WebhookDeliveryRow, webhookDeliveries, webhookEndpoints, webhookWorkspaces } from 'loopscale-skills/db';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { type Db } from '../db.js';
 
@@ -74,19 +74,8 @@ export interface WebhookEndpointsStore {
   markDelivered(deliveryId: string): Promise<void>;
   /** Terminal failure — sets failed_at and bumps the attempt counter. */
   markFailed(deliveryId: string): Promise<void>;
-  /**
-   * Recover orphaned deliveries (recorded but never enqueued — a crash between
-   * outbox insert and enqueue). Claims them atomically via FOR UPDATE SKIP LOCKED
-   * and stamps enqueued_at so a concurrent reconciler cannot double-claim.
-   */
-  claimOrphanedDeliveries(olderThan: Date, limit: number): Promise<DeliveryRecord[]>;
-  /**
-   * Recover STUCK deliveries — enqueued but never reached a terminal stamp and
-   * older than `olderThan` (a lost dead-letter event would otherwise leave them
-   * non-terminal forever, invisible to the orphan scan). Returned for re-enqueue;
-   * the job singletonKey dedups against any still-live original job.
-   */
-  listStuckDeliveries(olderThan: Date, limit: number): Promise<DeliveryRecord[]>;
+  /** Marks the given deliveries as enqueued now, skips the settled ones, and returns the rest. */
+  restampUnsettled(deliveryIds: readonly string[]): Promise<DeliveryRecord[]>;
 }
 
 function toPublic(row: {
@@ -220,53 +209,20 @@ export function createWebhookEndpointsStore(db: Db, workspaceId: string): Webhoo
         .where(and(wsDelivery, eq(webhookDeliveries.id, deliveryId), isNull(webhookDeliveries.deliveredAt), isNull(webhookDeliveries.failedAt)));
     },
 
-    async claimOrphanedDeliveries(olderThan, limit) {
-      const result = await db.execute(sql`
-        WITH claimed AS (
-          SELECT id FROM webhook_deliveries
-          WHERE delivered_at IS NULL AND failed_at IS NULL AND enqueued_at IS NULL
-            AND create_time < ${olderThan.toISOString()}
-          ORDER BY create_time
-          FOR UPDATE SKIP LOCKED
-          LIMIT ${limit}
-        )
-        UPDATE webhook_deliveries d
-        SET enqueued_at = now()
-        FROM claimed
-        WHERE d.id = claimed.id
-        RETURNING d.id, d.endpoint_id AS "endpointId", d.event_type AS "eventType",
-                  d.payload, d.trace_id AS "traceId", d.attempt_count AS "attemptCount",
-                  d.delivered_at AS "deliveredAt", d.failed_at AS "failedAt",
-                  d.enqueued_at AS "enqueuedAt", d.create_time AS "createTime"
-      `);
-      return (result.rows as unknown as WebhookDeliveryRow[]).map(toRecord);
-    },
-
-    async listStuckDeliveries(olderThan, limit) {
+    async restampUnsettled(deliveryIds) {
       const rows = await db
-        .select()
-        .from(webhookDeliveries)
+        .update(webhookDeliveries)
+        .set({ enqueuedAt: new Date() })
         .where(
           and(
+            wsDelivery,
+            inArray(webhookDeliveries.id, [...deliveryIds]),
             isNull(webhookDeliveries.deliveredAt),
             isNull(webhookDeliveries.failedAt),
-            sql`${webhookDeliveries.enqueuedAt} IS NOT NULL`,
-            sql`${webhookDeliveries.enqueuedAt} < ${olderThan.toISOString()}`,
           ),
         )
-        .orderBy(webhookDeliveries.enqueuedAt)
-        .limit(limit);
+        .returning();
       return rows.map(toRecord);
     },
   } satisfies WebhookEndpointsStore;
-}
-
-/**
- * The workspaces that have, or had, a webhook endpoint (migration 0018). The table sits
- * outside row-level security, so `db` may be on the raw pool: the reconciler calls this with
- * no workspace scope and then sweeps each workspace inside its own.
- */
-export async function listWebhookWorkspaces(db: Db): Promise<string[]> {
-  const rows = await db.select({ workspaceId: webhookWorkspaces.workspaceId }).from(webhookWorkspaces);
-  return rows.map((r) => r.workspaceId);
 }

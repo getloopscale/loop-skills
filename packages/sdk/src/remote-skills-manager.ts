@@ -104,7 +104,7 @@ export function createRemoteSkillsManager(opts: RemoteSkillsManagerOptions): Rem
           ? await Promise.all(
               encontradas.map(async (s) => {
                 try {
-                  const corpo = await opts.client.instructions(s.skill_id);
+                  const corpo = await opts.client.instructions(s.skill_id, s.publisher);
                   return corpo === null ? toLoopZero(s) : toLoopZero({ ...s, instructions: corpo.instructions });
                 } catch {
                   return toLoopZero(s);

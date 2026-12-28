@@ -47,6 +47,21 @@ describe('createSkillTools', () => {
     expect(r).toEqual({ skills: [{ skill_id: 'sk_1', name: 'n', description: 'd', score: 0.9, origin: 'own' }] });
   });
 
+  it('load_skill asks for the skill of the publisher that search returned', async () => {
+    const asked: string[] = [];
+    const registry = createHttpRegistry({
+      baseUrl: 'https://r.test', auth: 'k',
+      fetch: ((url: string) => { asked.push(url); return Promise.resolve(new Response('{}')); }) as typeof globalThis.fetch,
+    });
+    const load = toolMap(registry).get('load_skill')!;
+    await load.invoke({ skill_id: 'guide', publisher: 'pub_1' });
+    await load.invoke({ skill_id: 'guide' });
+    expect(asked).toEqual([
+      'https://r.test/v1/skills/guide/instructions?publisher=pub_1',
+      'https://r.test/v1/skills/guide/instructions',
+    ]);
+  });
+
   it('search_skills LIMITA o top_k — um agente pode pedir 10 000', async () => {
     // Sem teto, o agente enche a própria janela de contexto com resultados que não vai ler.
     // O limite protege o consumidor do próprio pedido.

@@ -52,8 +52,15 @@ export const WEBHOOK_DELIVERY_SINGLETON_SECONDS = 120;
  * Conta na MESMA métrica do pool da API — um operador que vê "erros de cliente ocioso" quer o
  * número do processo, não um por pool, senão a soma some e cada metade parece pequena.
  */
-export function createQueue(uri: string, logger: Logger): PgBoss {
-  const boss = new PgBoss({ connectionString: uri, application_name: 'loopskills-api' });
+export interface QueueOptions {
+  /** Creates and upgrades the pg-boss schema on start. Needs the role that owns it. */
+  readonly migrate?: boolean;
+  /** Runs pg-boss maintenance: expiring stalled jobs and archiving finished ones. */
+  readonly supervise?: boolean;
+}
+
+export function createQueue(uri: string, logger: Logger, options: QueueOptions = {}): PgBoss {
+  const boss = new PgBoss({ connectionString: uri, application_name: 'loopskills-api', schedule: false, ...options });
   boss.on('error', (err: Error) => {
     recordIdlePoolError();
     logger.error(
@@ -87,7 +94,10 @@ export interface CreateSkillJobData {
   readonly execution?: string;
   readonly version?: string;
   readonly content_hash: string;
-  readonly payload_b64: string;
+  /** Key of the zip in the bucket. */
+  readonly archive_key?: string;
+  /** The zip itself. */
+  readonly payload_b64?: string;
   readonly frontmatter: Record<string, unknown>;
   /** M3: SKILL.md text — embedding source persisted on the revision. */
   readonly skill_md: string;
@@ -113,6 +123,9 @@ export interface UpdateSkillJobData {
   readonly name?: string;
   readonly description?: string;
   readonly content_hash?: string;
+  /** Key of the zip in the bucket. */
+  readonly archive_key?: string;
+  /** The zip itself. */
   readonly payload_b64?: string;
   readonly frontmatter?: Record<string, unknown>;
   /** M3: SKILL.md text — present when the payload (zippedFilesystem) changed. */
@@ -207,3 +220,10 @@ export const EMBED_SKILL_SEND_OPTIONS: Readonly<
 
 /** Dedup window so two terminal events for the same skill collapse to one embed. */
 export const EMBED_SKILL_SINGLETON_SECONDS = 30;
+
+/** Creates every queue the service uses. Idempotent; needs the role that owns the schema. */
+export async function createQueues(queue: PgBoss): Promise<void> {
+  for (const name of [...Object.values(JOB_NAMES), WEBHOOK_DELIVERY_DLQ_QUEUE_NAME, EMBED_SKILL_DLQ_QUEUE_NAME]) {
+    await queue.createQueue(name);
+  }
+}

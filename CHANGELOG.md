@@ -7,6 +7,37 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+### Added
+
+- `LOOPSKILLS_PROCESS` runs the HTTP API and the queue workers as separate processes of the same image: `api`, `worker`, `migrate`, or `all`, the default, which keeps everything in one process. An argument of `server.js` selects the process too. `migrate` connects with `LOOPSKILLS_MIGRATE_PG_URI` when it is set, applies the migrations, creates the queues and grants `LOOPSKILLS_API_DB_ROLE` and `LOOPSKILLS_WORKER_DB_ROLE` the tables each process uses, then exits. It refuses a role that row-level security does not bind. (#224)
+- Skill archives can live in an S3 bucket, set with `LOOPSKILLS_S3_BUCKET`. The publish job then carries a reference to the file, and `GET /v1/skills/{id}/revisions/{revisionId}/payload` answers 302 with a signed address valid for 5 minutes. The worker copies the archives already published, and deleting a skill deletes its files. Without a bucket nothing changes. This version still writes archives to the database and keeps them in the job, so 0.19.0 replicas can run beside it during the upgrade or a rollback. (#234)
+- Search results and `GET /v1/skills/{id}/instructions` carry a `publisher` for public skills of other workspaces: an opaque id of the workspace that published them. `load_skill` in the MCP server and `instructions()` in the SDK take it. (#235, #238)
+
+### Changed
+
+- Loading the instructions of a public skill of another workspace needs `?publisher=`, with the value search returned. Without it the answer is 409 `publisher_required`. Skill ids are unique inside a workspace only, so an id alone could load the skill of whoever published it last. (#235)
+- Vector search reads the vectors of the caller's workspace and takes the public ones from an index of their own, instead of comparing the query with every public vector. Public results are approximate, except when a category is given. (#235)
+- Each migration commits by itself, and one that cannot get a table lock within 3 s lets the waiting queries through and tries again. Indexes are built without blocking writes. The migrations of an upgrade used to share one transaction, which blocked every read and write on `skills` for 88 s with 874,300 skills. (#235)
+- Pending migrations need a direct connection to PostgreSQL. A pooler in transaction mode can run each statement on another connection, so the process refuses to migrate through one, and starts normally when nothing is pending. `LOOPSKILLS_MIGRATE_PG_URI` gives the direct address, now also for a process of kind `all`. (#237)
+- The workers take several jobs per poll: up to 4 publishes, 20 embeddings and 20 webhook deliveries at the same time in each replica, where they took one job per second from each queue. Operations on the same skill still apply in the order they were accepted, also across replicas. (#231)
+
+### Fixed
+
+- Published skills get their vector again, so semantic search finds them. The embed worker read the database without naming a workspace and every job failed, while `hybrid` search kept answering from keywords only. Skills published since 0.16.0 without a vector are embedded after the upgrade, behind new publishes. A skill whose embedding runs out of retries is tried again every hour. (#229)
+- Search and `GET /v1/skills/{id}/instructions` find public skills of other workspaces. Row-level security hid them, so the public catalog was always empty for a deployment whose database role is not a superuser. Other workspaces can read the current revision only, and cannot change it. (#230)
+- Rate limits and distribution quotas hold across replicas. Each replica counted in its own memory, so a client got its limit once per replica, and a restart reset the count. The counts now live in PostgreSQL. (#224)
+- The webhook reconciler reads only the deliveries that are overdue, where it used to visit every workspace on each sweep. A sweep ends within its 30 s interval with 50,000 workspaces, and two sweeps never run at the same time, in one replica or in several. (#231)
+- An update that runs after its skill was deleted fails, instead of adding a version to the deleted skill or changing its name and description. (#235, #237)
+- A job that never ends no longer stops the worker that took it: it fails when it expires, after 15 minutes or 60 s for a webhook delivery, and is tried again. Requests to the OpenAI embeddings API give up after 30 s, where the client waited 10 minutes. (#237)
+
+### Security
+
+- Hybrid search no longer merges a skill of the caller's workspace with a public one of another workspace that has the same id. The merged result hid the caller's own skill behind the label and the text of the other. (#235)
+- Workspaces stay isolated behind a connection pooler in transaction mode, such as PgBouncer. The workspace was set on the connection, and the pooler could hand that connection to a request of another workspace: 33 of 200 reads returned another workspace's skills in the regression test. It is now set inside the transaction of each statement. (#224)
+- The image takes Debian's fix for CVE-2026-150246 in `login` and `passwd`: every publish run now upgrades the Debian packages again instead of reusing the upgrade layer from the build cache, and the `node:22-slim` base is pinned by digest (#225).
+
 ## [0.19.0] - 2026-12-14
 
 ### Added
