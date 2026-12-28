@@ -73,8 +73,8 @@ describeIntegration('M3 E2E: create skill → embedding present + queryable; pro
     const embeddingsStore = createEmbeddingsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const embedEnqueuer = createEmbedEnqueuer({ queue: boss, embeddingsStoreFor: () => embeddingsStore, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), embedEnqueuer);
-    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
-    await registerEmbedWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: proxyEmbedder, logger: createNoopLogger() }), logger: createNoopLogger() });
+    registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    await registerEmbedWorker({ queue: boss, db: createDb(getPool()), pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, handler: createEmbedSkillHandler({ embeddingsStoreFor: () => embeddingsStore, embedder: proxyEmbedder, logger: createNoopLogger() }), logger: createNoopLogger() });
   });
   beforeEach(async () => {
     await truncateAll();

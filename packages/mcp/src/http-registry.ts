@@ -63,8 +63,9 @@ export function createHttpRegistry(opts: HttpRegistryOptions): RegistryPort {
       return (await res.json()) as SkillSummary;
     },
 
-    async instructions(skillId: string): Promise<SkillInstructions | null> {
-      const res = await doFetch(`${opts.baseUrl}/v1/skills/${encodeURIComponent(skillId)}/instructions`, { headers });
+    async instructions(skillId: string, publisher?: string): Promise<SkillInstructions | null> {
+      const query = publisher === undefined ? '' : `?publisher=${encodeURIComponent(publisher)}`;
+      const res = await doFetch(`${opts.baseUrl}/v1/skills/${encodeURIComponent(skillId)}/instructions${query}`, { headers });
       // 404 é valor de domínio (não existe / não é sua). 422 (`local`) e o resto são FALHA:
       // devolver `null` para um 422 diria "não existe" sobre uma skill que existe, e o
       // agente desistiria de algo que ele poderia instalar.

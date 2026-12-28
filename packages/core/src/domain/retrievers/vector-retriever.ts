@@ -3,6 +3,7 @@ import { assertEmbeddingDim, type EmbeddingProvider } from '../embedders/index.j
 import { buildLifecycleClause } from './lifecycle-clause.js';
 import { runRetrieveQuery } from './map-row.js';
 import { ParamBuilder } from './param-builder.js';
+import { publisherSql } from './publisher.js';
 import { type QueryExecutor, type RetrievedSkill, type RetrieveParams, type SkillRetriever } from './types.js';
 
 export interface VectorRetrieverDeps {
@@ -11,6 +12,12 @@ export interface VectorRetrieverDeps {
   /** Workspace fixado na construção — ver `KeywordRetrieverDeps.workspaceId`. */
   readonly workspaceId: string;
 }
+
+/**
+ * Public vectors taken from the approximate index before the filters. More than any `topK`,
+ * because some of them turn out to be drafts, disabled, or the caller's own.
+ */
+const PUBLIC_CANDIDATES = 200;
 
 /**
  * Vector retriever — embeds the query, then ranks each skill's CURRENT-revision
@@ -55,22 +62,47 @@ export function createVectorRetriever(deps: VectorRetrieverDeps): SkillRetriever
       // precisam esconder exatamente o mesmo conjunto, senão a fusão RRF reintroduz o que uma
       // delas filtrou.
       const lifecycleClause = buildLifecycleClause(b, params.lifecycle);
+      const filters = `s.deleted_at IS NULL${categoryClause}${lifecycleClause}`;
+      const current = `s.workspace_id = e.workspace_id AND s.skill_id = e.skill_id AND s.latest_revision_id = e.revision_id`;
+      const distance = `e.vector <=> ${vecPh}::vector`;
+      // The nearest public vectors come from their index, whatever the size of the catalogue. A
+      // category is applied before that, on every public vector: the index knows nothing about
+      // it, and the nearest ones may hold none of a rare category.
+      const nearestPublic = params.category === undefined
+        ? `SELECT e.workspace_id, e.skill_id, e.revision_id, ${distance} AS distance
+             FROM embeddings e
+            WHERE e.in_public_catalog AND e.provider = ${providerPh} AND e.model = ${modelPh}
+            ORDER BY ${distance}
+            LIMIT ${PUBLIC_CANDIDATES}`
+        : `SELECT e.workspace_id, e.skill_id, e.revision_id, ${distance} AS distance
+             FROM skills s JOIN embeddings e ON ${current}
+            WHERE s.visibility = 'public' AND ${filters}
+              AND e.in_public_catalog AND e.provider = ${providerPh} AND e.model = ${modelPh}`;
       const sql = `
-        SELECT s.skill_id, s.name, s.description, 1 - (e.vector <=> ${vecPh}::vector) AS score,
+        WITH nearest_public AS MATERIALIZED (${nearestPublic}),
+        found AS (
+          (SELECT s.workspace_id, s.skill_id, ${distance} AS distance
+             FROM embeddings e JOIN skills s ON ${current}
+            WHERE e.workspace_id = ${wsPh} AND s.workspace_id = ${wsPh}
+              AND e.provider = ${providerPh} AND e.model = ${modelPh} AND ${filters}
+            ORDER BY distance, s.skill_id
+            LIMIT ${limitPh})
+          UNION ALL
+          (SELECT s.workspace_id, s.skill_id, e.distance
+             FROM nearest_public e JOIN skills s ON ${current}
+            WHERE s.workspace_id <> ${wsPh} AND s.visibility = 'public' AND ${filters}
+            ORDER BY e.distance, s.skill_id
+            LIMIT ${limitPh})
+        )
+        SELECT s.skill_id, s.name, s.description, 1 - f.distance AS score,
                s.category, s.execution,
-               CASE WHEN s.workspace_id = ${wsPh} THEN 'own' ELSE 'public' END AS origin
-        FROM embeddings e
-        JOIN skills s
-          ON s.workspace_id = e.workspace_id
-         AND s.skill_id = e.skill_id
-         AND e.revision_id = s.latest_revision_id
-         AND e.provider = ${providerPh}
-         AND e.model = ${modelPh}
-        WHERE (s.workspace_id = ${wsPh} OR s.visibility = 'public') AND s.deleted_at IS NULL${categoryClause}${lifecycleClause}
-        ORDER BY e.vector <=> ${vecPh}::vector ASC, s.skill_id ASC
+               CASE WHEN s.workspace_id = ${wsPh} THEN 'own' ELSE 'public' END AS origin,
+               CASE WHEN s.workspace_id <> ${wsPh} THEN ${publisherSql('s.workspace_id')} END AS publisher
+        FROM found f JOIN skills s ON s.workspace_id = f.workspace_id AND s.skill_id = f.skill_id
+        ORDER BY f.distance, s.skill_id, s.workspace_id
         LIMIT ${limitPh}
       `;
-      return runRetrieveQuery(deps.executor, sql, b.getParams());
+      return runRetrieveQuery(deps.executor, sql, b.getParams(), { 'hnsw.ef_search': String(PUBLIC_CANDIDATES) });
     },
   };
 }

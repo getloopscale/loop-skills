@@ -6,6 +6,11 @@ export interface Skill {
   readonly description: string;
   readonly score?: number;
   readonly origin?: 'own' | 'public';
+  /**
+   * Who published it, when `origin` is `public`. Any workspace can publish any id, so a public
+   * skill is only identified by the two together.
+   */
+  readonly publisher?: string;
   /** Corpo da skill, quando a rota o fornece. A busca devolve resumo; `get` pode trazê-lo. */
   readonly instructions?: string;
   /**
@@ -43,6 +48,8 @@ export interface SkillInstructions {
   readonly instructions: string;
   readonly execution: 'remote' | 'local';
   readonly origin: 'own' | 'public';
+  /** Who published it, when `origin` is `public`. */
+  readonly publisher?: string;
 }
 
 export interface WorkspaceClient {
@@ -54,8 +61,10 @@ export interface WorkspaceClient {
    * mesma coisa); LANÇA quando a skill é `local`, porque "existe, e esta você instala" é
    * uma resposta diferente de "não achei", e colapsá-las faria o agente desistir de uma
    * skill que ele poderia usar.
+   *
+   * A public skill of another workspace needs the `publisher` that `retrieve` returned.
    */
-  instructions(skillId: string): Promise<SkillInstructions | null>;
+  instructions(skillId: string, publisher?: string): Promise<SkillInstructions | null>;
 }
 
 export class SkillsApiError extends Error {
@@ -168,8 +177,9 @@ export function withWorkspace(opts: SkillsClientOptions): WorkspaceClient {
       const r = await request<Skill>(`/v1/skills/${encodeURIComponent(skillId)}`);
       return r === 'not_found' ? null : r;
     },
-    async instructions(skillId) {
-      const r = await request<SkillInstructions>(`/v1/skills/${encodeURIComponent(skillId)}/instructions`);
+    async instructions(skillId, publisher) {
+      const query = publisher === undefined ? '' : `?publisher=${encodeURIComponent(publisher)}`;
+      const r = await request<SkillInstructions>(`/v1/skills/${encodeURIComponent(skillId)}/instructions${query}`);
       return r === 'not_found' ? null : r;
     },
     async revisions(skillId) {

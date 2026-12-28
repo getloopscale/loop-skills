@@ -137,10 +137,10 @@ export interface RegisterWebhookWorkerDeps {
 }
 
 /** Register the webhook-delivery consumer + its dead-letter consumer. */
-export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Promise<void> {
+export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Promise<() => Promise<void>> {
   const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
-  await workBatches<WebhookDeliveryJobData>(
+  const stop = workBatches<WebhookDeliveryJobData>(
     deps.queue,
     JOB_NAMES.WEBHOOK_DELIVERY,
     { pollingIntervalSeconds, batchSize: DELIVERY_BATCH_SIZE },
@@ -155,4 +155,5 @@ export async function registerWebhookWorker(deps: RegisterWebhookWorkerDeps): Pr
       }
     },
   );
+  return stop;
 }

@@ -17,6 +17,11 @@ export interface SkillSummary {
   readonly description: string;
   readonly score?: number;
   readonly origin?: 'own' | 'public';
+  /**
+   * Who published it, when `origin` is `public`. Any workspace can publish any id, so a public
+   * skill is only identified by the two together.
+   */
+  readonly publisher?: string;
   /** Eixo de descoberta (M23), texto livre — `Sales`, `Shop`… */
   readonly category?: string;
   /**
@@ -45,6 +50,8 @@ export interface SkillInstructions {
   readonly instructions: string;
   readonly execution: 'remote' | 'local';
   readonly origin: 'own' | 'public';
+  /** Who published it, when `origin` is `public`. */
+  readonly publisher?: string;
 }
 
 /** Porta de acesso ao registry — implementada por HTTP no servidor real. */
@@ -53,7 +60,7 @@ export interface RegistryPort {
   get(skillId: string): Promise<SkillSummary | null>;
   revisions(skillId: string): Promise<{ revision_id: string; version: string | null }[]>;
   /** Carrega o corpo da skill escolhida (M24). `null` quando não existe ou não é sua. */
-  instructions(skillId: string): Promise<SkillInstructions | null>;
+  instructions(skillId: string, publisher?: string): Promise<SkillInstructions | null>;
 }
 
 /** Descritor de ferramenta MCP — nome, descrição para o modelo, e o schema de entrada. */
@@ -108,7 +115,8 @@ export function createSkillTools(registry: RegistryPort): McpTool[] {
       // works internally.
       description:
         'Search skills by intent, in natural language. Use it when you need to discover an available ' +
-        'capability before running it. Returns name, description, relevance and origin (own or public).',
+        'capability before running it. Returns name, description, relevance and origin (own or public). ' +
+        'A public skill also has a publisher: different publishers may use the same skill_id.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -159,13 +167,17 @@ export function createSkillTools(registry: RegistryPort): McpTool[] {
         "client's machine.",
       inputSchema: {
         type: 'object',
-        properties: { skill_id: { type: 'string', description: 'Identifier of the chosen skill.' } },
+        properties: {
+          skill_id: { type: 'string', description: 'Identifier of the chosen skill.' },
+          publisher: { type: 'string', description: 'The publisher search_skills returned. Required for a public skill.' },
+        },
         required: ['skill_id'],
       },
       async invoke(args) {
         const id = asString(args['skill_id']);
         if (id === '') return invalidArgument('skill_id', 'pass the identifier of the skill you chose');
-        const body = await registry.instructions(id);
+        const publisher = asString(args['publisher']);
+        const body = await registry.instructions(id, publisher === '' ? undefined : publisher);
         return body ?? notFound();
       },
     },

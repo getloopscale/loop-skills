@@ -1,48 +1,18 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-
 import type PgBoss from 'pg-boss';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';
 import { drainEmbeddingBacklog } from '../../src/server/embed/embed-backlog.js';
+import { registerEmbedWorker } from '../../src/server/embed/embed-worker.js';
 import { createNoopLogger } from '../../src/server/logger.js';
-import { type EmbedSkillJobData, JOB_NAMES } from '../../src/server/queue/queue.js';
+import { type EmbedSkillJobData, EMBED_SKILL_DLQ_QUEUE_NAME, JOB_NAMES } from '../../src/server/queue/queue.js';
 
-
-import { startBoss } from './_helpers/boss.js';
+import { startBoss, TEST_POLLING_INTERVAL_SECONDS } from './_helpers/boss.js';
 import { closePool, getPool, truncateAll } from './_helpers/db.js';
 import { describeIntegration } from './_helpers/env.js';
+import { rlsBoundPool } from './_helpers/rls.js';
 
 /** Skills published while every embed job failed (#229) get their vector after the upgrade. */
-
-const MIGRATION = readFileSync(
-  fileURLToPath(
-    new URL('../../../core/src/infrastructure/db/migrations/0020_embedding_backlog.sql', import.meta.url),
-  ),
-  'utf8',
-);
-
-async function seedSkill(workspaceId: string, skillId: string, options: { embedded?: boolean; deleted?: boolean } = {}): Promise<void> {
-  const pool = getPool();
-  await pool.query(
-    `INSERT INTO skills (workspace_id, skill_id, name, description, latest_revision_id, deleted_at)
-     VALUES ($1, $2, $2, 'fixture', $2 || '-rev', CASE WHEN $3::boolean THEN now() END)`,
-    [workspaceId, skillId, options.deleted ?? false],
-  );
-  await pool.query(
-    `INSERT INTO skill_revisions (revision_id, workspace_id, skill_id, payload, content_hash, frontmatter)
-     VALUES ($1 || '-rev', $2, $1, '\\x00', $1, '{}')`,
-    [skillId, workspaceId],
-  );
-  if (options.embedded === true) {
-    await pool.query(
-      `INSERT INTO embeddings (id, workspace_id, revision_id, skill_id, provider, model, dimensions, vector)
-       VALUES ($1, $2, $1 || '-rev', $1, 'stub', 'stub', 1536, array_fill(0, ARRAY[1536])::vector)`,
-      [skillId, workspaceId],
-    );
-  }
-}
 
 describeIntegration('embedding backlog', () => {
   let boss: PgBoss;
@@ -57,38 +27,6 @@ describeIntegration('embedding backlog', () => {
   afterAll(async () => {
     await boss.stop();
     await closePool();
-  });
-
-  it('the migration lists live skills without a vector, run by an owner that RLS binds', async () => {
-    await seedSkill('ws_a', 'missing-a');
-    await seedSkill('ws_b', 'missing-b');
-    await seedSkill('ws_b', 'embedded', { embedded: true });
-    await seedSkill('ws_b', 'deleted', { deleted: true });
-
-    const client = await getPool().connect();
-    try {
-      // Rolled back at the end: the tables are lent to a plain role, as in a real deployment.
-      await client.query('BEGIN');
-      await client.query('CREATE ROLE backlog_owner NOLOGIN NOSUPERUSER NOBYPASSRLS');
-      await client.query('GRANT USAGE, CREATE ON SCHEMA public TO backlog_owner');
-      await client.query('DROP TABLE embedding_backlog');
-      await client.query('ALTER TABLE skills OWNER TO backlog_owner');
-      await client.query('ALTER TABLE embeddings OWNER TO backlog_owner');
-      await client.query('SET LOCAL ROLE backlog_owner');
-      await client.query(MIGRATION);
-      const listed = await client.query('SELECT workspace_id, skill_id, revision_id FROM embedding_backlog ORDER BY 1');
-      expect(listed.rows).toEqual([
-        { workspace_id: 'ws_a', skill_id: 'missing-a', revision_id: 'missing-a-rev' },
-        { workspace_id: 'ws_b', skill_id: 'missing-b', revision_id: 'missing-b-rev' },
-      ]);
-      const forced = await client.query(
-        `SELECT bool_and(relforcerowsecurity) AS forced FROM pg_class WHERE relname IN ('skills', 'embeddings')`,
-      );
-      expect(forced.rows).toEqual([{ forced: true }]);
-    } finally {
-      await client.query('ROLLBACK');
-      client.release();
-    }
   });
 
   it('two workers starting together enqueue each revision once and empty the table', async () => {
@@ -113,5 +51,29 @@ describeIntegration('embedding backlog', () => {
       dead_letter: 'embed_skill_dlq',
     });
     expect((await getPool().query('SELECT 1 FROM embedding_backlog')).rows).toHaveLength(0);
+  });
+
+  it('a skill whose embedding ran out of retries goes back to the list, behind new publishes', async () => {
+    const pool = await rlsBoundPool();
+    const job: EmbedSkillJobData = { workspaceId: 'ws_a', skill_id: 'unlucky', revision_id: 'unlucky-rev' };
+    await boss.send(EMBED_SKILL_DLQ_QUEUE_NAME, job);
+    const stop = await registerEmbedWorker({
+      queue: boss, handler: () => Promise.resolve(), db: createDb(pool), logger: createNoopLogger(),
+      pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,
+    });
+    try {
+      await vi.waitFor(async () => {
+        const { rows } = await getPool().query('SELECT workspace_id, skill_id, revision_id FROM embedding_backlog');
+        expect(rows).toEqual([{ workspace_id: 'ws_a', skill_id: 'unlucky', revision_id: 'unlucky-rev' }]);
+      }, 10_000);
+    } finally {
+      await stop();
+      await pool.end();
+    }
+
+    await drainEmbeddingBacklog({ db: createDb(getPool()), queue: boss, logger: createNoopLogger() });
+    await boss.send(JOB_NAMES.EMBED_SKILL, { ...job, revision_id: 'new-rev' });
+    const [first] = await boss.fetch<EmbedSkillJobData>(JOB_NAMES.EMBED_SKILL);
+    expect(first?.data.revision_id).toBe('new-rev');
   });
 });

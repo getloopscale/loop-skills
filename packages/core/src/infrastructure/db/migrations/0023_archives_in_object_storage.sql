@@ -1,3 +1,4 @@
+-- no-transaction
 -- Skill archives move from skill_revisions.payload to an S3 bucket.
 --
 -- The bucket and the database cannot commit together, so every file is registered here before
@@ -7,7 +8,7 @@
 --
 -- Outside row-level security: the sweep that deletes files belongs to no workspace, and the
 -- table holds keys and times only.
-CREATE TABLE public.stored_archives (
+CREATE TABLE IF NOT EXISTS public.stored_archives (
     object_key   text PRIMARY KEY,
     workspace_id text NOT NULL,
     -- NULL while a version uses the file.
@@ -15,17 +16,21 @@ CREATE TABLE public.stored_archives (
     -- Set before the file is deleted: from here on no version may start using it.
     deleting     boolean NOT NULL DEFAULT false
 );
-CREATE INDEX stored_archives_delete_after_idx ON public.stored_archives (delete_after) WHERE delete_after IS NOT NULL;
+CREATE INDEX IF NOT EXISTS stored_archives_delete_after_idx ON public.stored_archives (delete_after) WHERE delete_after IS NOT NULL;
 
-ALTER TABLE public.skill_revisions ADD COLUMN archive_key text;
+--> statement-breakpoint
+ALTER TABLE public.skill_revisions ADD COLUMN IF NOT EXISTS archive_key text;
 
+--> statement-breakpoint
 -- Versions whose archive is only in the payload column. The worker copies them to the bucket.
-CREATE TABLE public.archive_backlog (
+CREATE TABLE IF NOT EXISTS public.archive_backlog (
     revision_id  text PRIMARY KEY,
-    workspace_id text NOT NULL
+    workspace_id text NOT NULL,
+    -- When a worker took it, so that replicas do not copy the same version.
+    claimed_at   timestamptz
 );
 
-CREATE FUNCTION public.track_revision_archive() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.track_revision_archive() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'INSERT' AND OLD.archive_key IS NOT NULL
@@ -48,13 +53,14 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER skill_revisions_track_archive
+--> statement-breakpoint
+CREATE OR REPLACE TRIGGER skill_revisions_track_archive
 AFTER INSERT OR DELETE OR UPDATE OF archive_key ON public.skill_revisions
 FOR EACH ROW EXECUTE FUNCTION public.track_revision_archive();
 
 -- Deleting a skill deletes its files. A trigger, so that a replica of the previous version does
 -- it too during an upgrade.
-CREATE FUNCTION public.release_deleted_skill_archives() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.release_deleted_skill_archives() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM public.archive_backlog b USING public.skill_revisions r
@@ -64,19 +70,37 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER skills_release_archives
+--> statement-breakpoint
+CREATE OR REPLACE TRIGGER skills_release_archives
 AFTER UPDATE OF deleted_at ON public.skills
 FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
 EXECUTE FUNCTION public.release_deleted_skill_archives();
 
--- FORCE ROW LEVEL SECURITY hides every row from the owner, so it is lifted for the copy and
--- restored in the same transaction.
-ALTER TABLE public.skills NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.skill_revisions NO FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+-- FORCE ROW LEVEL SECURITY hides every row from the owner that runs the copy. Lifting it would
+-- lock the table for as long as the copy takes, so the owner gets a policy that only this
+-- session satisfies, and it is dropped at the end.
+DROP POLICY IF EXISTS skills_migration_read ON public.skills;
+CREATE POLICY skills_migration_read ON public.skills
+  FOR SELECT TO CURRENT_USER
+  USING (current_setting('app.migration_reads_all', true) = 'on');
+--> statement-breakpoint
+DROP POLICY IF EXISTS skill_revisions_migration_read ON public.skill_revisions;
+CREATE POLICY skill_revisions_migration_read ON public.skill_revisions
+  FOR SELECT TO CURRENT_USER
+  USING (current_setting('app.migration_reads_all', true) = 'on');
+--> statement-breakpoint
+SELECT set_config('app.migration_reads_all', 'on', false);
+--> statement-breakpoint
 INSERT INTO public.archive_backlog (revision_id, workspace_id)
 SELECT r.revision_id, r.workspace_id
   FROM public.skill_revisions r
   JOIN public.skills s ON s.workspace_id = r.workspace_id AND s.skill_id = r.skill_id
- WHERE s.deleted_at IS NULL;
-ALTER TABLE public.skills FORCE ROW LEVEL SECURITY;
-ALTER TABLE public.skill_revisions FORCE ROW LEVEL SECURITY;
+ WHERE s.deleted_at IS NULL AND r.archive_key IS NULL
+ON CONFLICT DO NOTHING;
+--> statement-breakpoint
+SELECT set_config('app.migration_reads_all', '', false);
+--> statement-breakpoint
+DROP POLICY skills_migration_read ON public.skills;
+--> statement-breakpoint
+DROP POLICY skill_revisions_migration_read ON public.skill_revisions;

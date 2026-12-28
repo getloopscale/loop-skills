@@ -65,6 +65,30 @@ export interface WorkerDeps {
   readonly onTerminal?: OnOperationTerminal;
 }
 
+/**
+ * How long an operation waits for the ones accepted before it on the same skill. Covers every
+ * retry of one that fails; past it, a job that was lost must not hold the skill forever.
+ */
+const EARLIER_OPERATION_WAIT_MS = 30_000;
+const EARLIER_OPERATION_POLL_MS = 200;
+
+/**
+ * Holds an operation until the ones accepted before it on the same skill have ended. Several
+ * replicas take jobs, and one that fails goes back to the queue behind the next, so without
+ * this the older of two updates could be applied last and stay as the current version.
+ */
+async function waitForEarlierOperations(deps: WorkerDeps, workspaceId: string, operationId: string): Promise<void> {
+  const store = deps.operationsStoreFor(workspaceId);
+  const deadline = Date.now() + EARLIER_OPERATION_WAIT_MS;
+  while (await store.hasEarlierInProgress(operationId)) {
+    if (Date.now() > deadline) {
+      deps.logger.error({ operation_id: operationId }, 'an earlier operation on the skill did not end, going ahead without it');
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, EARLIER_OPERATION_POLL_MS));
+  }
+}
+
 /** Compose several terminal hooks into one (run sequentially, in order). */
 export function composeTerminalHooks(...hooks: OnOperationTerminal[]): OnOperationTerminal {
   return async (args) => {
@@ -132,6 +156,7 @@ async function runOperationJobInScope(
   }
 
   try {
+    await waitForEarlierOperations(deps, workspaceId, operationId);
     await action();
     await deps.operationsStoreFor(workspaceId).updateState(operationId, 'ACTIVE');
     deps.logger.info({ operation_id: operationId, skill_id: skillId, trace_id: traceId, state: 'ACTIVE', job: jobName }, `${jobName} done`);
@@ -266,8 +291,8 @@ export interface RegisterWorkerDeps {
  */
 const OPERATION_BATCH_SIZE = 4;
 
-/** Register the create/update/delete consumers (pg-boss v10 batch arrays). */
-export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
+/** Registers the create, update and delete consumers. Returns the step that stops them. */
+export function registerWorker(deps: RegisterWorkerDeps): () => Promise<void> {
   const options = {
     pollingIntervalSeconds: deps.pollingIntervalSeconds ?? 1,
     batchSize: OPERATION_BATCH_SIZE,
@@ -275,7 +300,12 @@ export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
     orderKey: (data: { readonly workspaceId?: string; readonly skill_id: string }): string =>
       `${jobWorkspace(data)}/${data.skill_id}`,
   };
-  await workBatches<CreateSkillJobData>(deps.queue, JOB_NAMES.CREATE_SKILL, options, deps.createHandler);
-  await workBatches<UpdateSkillJobData>(deps.queue, JOB_NAMES.UPDATE_SKILL, options, deps.updateHandler);
-  await workBatches<DeleteSkillJobData>(deps.queue, JOB_NAMES.DELETE_SKILL, options, deps.deleteHandler);
+  const stops = [
+    workBatches<CreateSkillJobData>(deps.queue, JOB_NAMES.CREATE_SKILL, options, deps.createHandler),
+    workBatches<UpdateSkillJobData>(deps.queue, JOB_NAMES.UPDATE_SKILL, options, deps.updateHandler),
+    workBatches<DeleteSkillJobData>(deps.queue, JOB_NAMES.DELETE_SKILL, options, deps.deleteHandler),
+  ];
+  return async () => {
+    await Promise.all(stops.map((stop) => stop()));
+  };
 }

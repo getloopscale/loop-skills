@@ -223,4 +223,17 @@ describeIntegration('API and workers as separate processes', () => {
       await getPool().query(`ALTER ROLE ${API_ROLE} NOBYPASSRLS`);
     }
   });
+
+  it('migrate refuses a role that a policy lets into every workspace', async () => {
+    const database = new Pool({ connectionString: uriFor() });
+    await database.query(`CREATE POLICY opened ON skills TO ${WORKER_ROLE} USING (true)`);
+    try {
+      const { code, output } = await migrate({ LOOPSKILLS_WORKER_DB_ROLE: WORKER_ROLE });
+      expect(code).not.toBe(0);
+      expect(output).toContain('row-level security policies of its own');
+    } finally {
+      await database.query('DROP POLICY opened ON skills');
+      await database.end();
+    }
+  });
 });

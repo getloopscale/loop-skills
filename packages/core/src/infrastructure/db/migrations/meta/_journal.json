@@ -169,6 +169,13 @@
       "when": 1785944000008,
       "tag": "0023_archives_in_object_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1785944000009,
+      "tag": "0024_public_vector_index",
+      "breakpoints": true
     }
   ]
 }

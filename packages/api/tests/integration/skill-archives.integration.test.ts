@@ -88,12 +88,12 @@ describeIntegration('skill archives in the bucket', () => {
   };
   const expireUnused = () => getPool().query("UPDATE stored_archives SET delete_after = now() - interval '1 second' WHERE delete_after IS NOT NULL");
 
-  it('the job carries the key of the file and none of its content', async () => {
+  it('the job carries the key of the file, and its content for a worker of the previous version', async () => {
     const { job, zip } = await enqueuePublish('by-reference');
 
-    expect(job.payload_b64).toBeUndefined();
-    expect(JSON.stringify(job)).not.toContain(zip.toString('base64'));
     expect(await bucket.keys()).toEqual([job.archive_key]);
+    // 0.19.0 reads `payload_b64` only. Without it, that worker drops an update and calls it done.
+    expect(Buffer.from(job.payload_b64 ?? '', 'base64').equals(zip)).toBe(true);
   });
 
   it('a version is downloaded from a signed address, byte for byte', async () => {
@@ -180,6 +180,65 @@ describeIntegration('skill archives in the bucket', () => {
     // The job arrives after its file is gone: it fails, and no version is recorded without one.
     await expect(handlersOn(bucket.storage).createHandler(job, 0)).rejects.toThrow();
     expect(await revisions('abandoned')).toEqual([]);
+  });
+
+  it('a file waits for its job for as long as the queue keeps the job', async () => {
+    const { job } = await enqueuePublish('slow-queue');
+    const { rows } = await getPool().query<{ outlives: boolean }>(
+      `SELECT a.delete_after > j.keep_until AS outlives
+         FROM stored_archives a, pgboss_archives.job j
+        WHERE a.object_key = $1 AND j.data->>'archive_key' = $1`,
+      [job.archive_key],
+    );
+    expect(rows).toEqual([{ outlives: true }]);
+  });
+
+  const storedInDatabase = async (count: number): Promise<void> => {
+    for (let n = 0; n < count; n++) {
+      await handlersOn().createHandler((await enqueuePublish(`older-${n}`, appWith())).job, 0);
+    }
+  };
+  const copyDeps = (storage: ArchiveStorage) => ({
+    db: createDb(pool), scopedDb: createDb(tenantScopedPool(pool)), archives: archivesOn(storage), logger: createNoopLogger(),
+  });
+
+  it('replicas copying at the same time upload each older version once', async () => {
+    await storedInDatabase(9);
+    let uploads = 0;
+    const counting: ArchiveStorage = { ...bucket.storage, put: (...args) => { uploads += 1; return bucket.storage.put(...args); } };
+
+    const copied = await Promise.all([1, 2, 3].map(() => copyArchivesToStorage(copyDeps(counting))));
+
+    expect(copied.reduce((a, b) => a + b, 0)).toBe(9);
+    expect(uploads).toBe(9);
+  });
+
+  it('copying stops between files when the worker shuts down', async () => {
+    await storedInDatabase(9);
+    const shutdown = new AbortController();
+    const stopping: ArchiveStorage = { ...bucket.storage, put: (...args) => { shutdown.abort(); return bucket.storage.put(...args); } };
+
+    const copied = await copyArchivesToStorage({ ...copyDeps(stopping), signal: shutdown.signal });
+
+    expect(copied).toBeLessThan(9);
+    expect(await copyArchivesToStorage(copyDeps(bucket.storage))).toBe(9 - copied);
+  });
+
+  it('an update that arrives after the delete adds no version and keeps no file', async () => {
+    await handlersOn(bucket.storage).createHandler((await enqueuePublish('gone')).job, 0);
+    const store = createSkillsStore(createDb(tenantScopedPool(pool)), WORKSPACE);
+    const zip = Buffer.from('late');
+    const archiveKey = await archivesOn(bucket.storage).upload(WORKSPACE, zip, sha256(zip));
+    await withWorkspaceScope(WORKSPACE, () => store.softDelete('gone', new Date(Date.now() + 60_000)));
+
+    await expect(withWorkspaceScope(WORKSPACE, () =>
+      store.addRevision('gone', { payload: zip, archiveKey, contentHash: sha256(zip), frontmatter: {}, skillMd: 'late' }),
+    )).rejects.toThrow('gone');
+
+    expect(await revisions('gone')).toHaveLength(1);
+    await expireUnused();
+    await archivesOn(bucket.storage).sweep();
+    expect(await bucket.keys()).toEqual([]);
   });
 
   it('a file being deleted cannot be taken by a version, even when the sweep dies halfway', async () => {

@@ -12,14 +12,16 @@ import {
 } from '../queue/queue.js';
 
 const BATCH_SIZE = 500;
+/** Below the default, so a skill just published does not wait behind the whole list. */
+const BACKLOG_PRIORITY = -1;
 
 /**
  * Enqueues one embed job per revision left in `embedding_backlog` and empties the table.
  *
  * `db` must be the raw pool, not the workspace-scoped one: the table is outside row-level
  * security and spans workspaces. Rows are locked while their jobs are sent, so two replicas
- * starting together split the work, and a crash before the commit leaves the rows for the next
- * start. A job sent twice is harmless: the vector is written once per revision and model.
+ * running together split the work, and a crash before the commit leaves the rows for the next
+ * run. A job sent twice is harmless: the vector is written once per revision and model.
  */
 export async function drainEmbeddingBacklog(deps: {
   readonly db: Db;
@@ -42,6 +44,7 @@ export async function drainEmbeddingBacklog(deps: {
             name: JOB_NAMES.EMBED_SKILL,
             data,
             ...EMBED_SKILL_SEND_OPTIONS,
+            priority: BACKLOG_PRIORITY,
             singletonKey: row.revisionId,
             singletonSeconds: EMBED_SKILL_SINGLETON_SECONDS,
           };

@@ -7,6 +7,7 @@ export {
   type QueryExecutor,
   RetrieverError,
 } from './types.js';
+export { publisherSql } from './publisher.js';
 export { ParamBuilder } from './param-builder.js';
 export { createVectorRetriever, type VectorRetrieverDeps } from './vector-retriever.js';
 export { createKeywordRetriever, type KeywordRetrieverDeps } from './keyword-retriever.js';

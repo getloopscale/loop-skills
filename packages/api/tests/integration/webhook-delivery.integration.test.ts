@@ -128,7 +128,7 @@ describeIntegration('webhook delivery pipeline E2E (T5.1)', () => {
     const endpointsStore = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     const enqueuer = createWebhookEnqueuer({ endpointsStoreFor: () => endpointsStore, queue: boss, logger: createNoopLogger() });
     const h = buildWorkerHandlers(getPool(), createNoopLogger(), enqueuer);
-    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
+    registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, createHandler: h.createHandler, updateHandler: h.updateHandler, deleteHandler: h.deleteHandler });
     await registerWebhookWorker({
       queue: boss,
       pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS,

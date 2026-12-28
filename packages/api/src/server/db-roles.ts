@@ -44,6 +44,9 @@ export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promis
     if (rows[0].exempt) {
       throw new Error(`database role ${role} is exempt from row-level security, which separates the workspaces`);
     }
+    // Migration 0016 opened every workspace to a role called `skills_worker`, when one existed.
+    const { rows: opened } = await pool.query("SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND $1 = ANY(roles) LIMIT 1", [role]);
+    if (opened.length > 0) throw new Error(`database role ${role} has row-level security policies of its own, use another role`);
   }
 
   const client = await pool.connect();

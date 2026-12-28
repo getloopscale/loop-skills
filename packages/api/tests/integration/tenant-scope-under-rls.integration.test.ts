@@ -56,7 +56,7 @@ describeIntegration('the catalogue under row-level security, through the HTTP su
 
     boss = await startBoss();
     const handlers = buildWorkerHandlers(pool, createNoopLogger());
-    await registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
+    registerWorker({ queue: boss, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
     app = createApp({
       pool,
       queue: boss,
