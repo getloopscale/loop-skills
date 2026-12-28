@@ -17,7 +17,7 @@ import {
   MAX_SKILL_RETRY,
   type UpdateSkillJobData,
 } from './queue/queue.js';
-import { workBatches } from './queue/work-batches.js';
+import { JobNotReadyError, workBatches } from './queue/work-batches.js';
 import { type OperationsStore } from './store/operations-store.js';
 import { type SkillsStore } from './store/skills-store.js';
 
@@ -63,30 +63,6 @@ export interface WorkerDeps {
   readonly archives?: SkillArchives;
   readonly logger: Logger;
   readonly onTerminal?: OnOperationTerminal;
-}
-
-/**
- * How long an operation waits for the ones accepted before it on the same skill. Covers every
- * retry of one that fails; past it, a job that was lost must not hold the skill forever.
- */
-const EARLIER_OPERATION_WAIT_MS = 30_000;
-const EARLIER_OPERATION_POLL_MS = 200;
-
-/**
- * Holds an operation until the ones accepted before it on the same skill have ended. Several
- * replicas take jobs, and one that fails goes back to the queue behind the next, so without
- * this the older of two updates could be applied last and stay as the current version.
- */
-async function waitForEarlierOperations(deps: WorkerDeps, workspaceId: string, operationId: string): Promise<void> {
-  const store = deps.operationsStoreFor(workspaceId);
-  const deadline = Date.now() + EARLIER_OPERATION_WAIT_MS;
-  while (await store.hasEarlierInProgress(operationId)) {
-    if (Date.now() > deadline) {
-      deps.logger.error({ operation_id: operationId }, 'an earlier operation on the skill did not end, going ahead without it');
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, EARLIER_OPERATION_POLL_MS));
-  }
 }
 
 /** Compose several terminal hooks into one (run sequentially, in order). */
@@ -154,9 +130,15 @@ async function runOperationJobInScope(
   if (op.state === 'ACTIVE' || op.state === 'FAILED') {
     return; // idempotent no-op — already terminal (safe under retry)
   }
+  // Several replicas take jobs, a failed one goes back behind the next, and a request can enqueue
+  // its job before one accepted earlier. Without this the older of two updates could be applied
+  // last and stay as the current version. The job goes back to the queue instead of waiting here,
+  // because the one it waits for may need this worker.
+  if (await deps.operationsStoreFor(workspaceId).hasEarlierInProgress(operationId)) {
+    throw new JobNotReadyError(`an earlier operation on ${skillId} has not ended`);
+  }
 
   try {
-    await waitForEarlierOperations(deps, workspaceId, operationId);
     await action();
     await deps.operationsStoreFor(workspaceId).updateState(operationId, 'ACTIVE');
     deps.logger.info({ operation_id: operationId, skill_id: skillId, trace_id: traceId, state: 'ACTIVE', job: jobName }, `${jobName} done`);
@@ -283,6 +265,8 @@ export interface RegisterWorkerDeps {
    * cadence; integration tests pass pg-boss's floor (0.5) so each queue hop waits less.
    */
   readonly pollingIntervalSeconds?: number;
+  /** Database schema of the queue, when it is not the default one of pg-boss. */
+  readonly queueSchema?: string;
 }
 
 /**
@@ -299,6 +283,7 @@ export function registerWorker(deps: RegisterWorkerDeps): () => Promise<void> {
     // Two updates of one skill must land in the order they were accepted.
     orderKey: (data: { readonly workspaceId?: string; readonly skill_id: string }): string =>
       `${jobWorkspace(data)}/${data.skill_id}`,
+    ...(deps.queueSchema !== undefined ? { queueSchema: deps.queueSchema } : {}),
   };
   const stops = [
     workBatches<CreateSkillJobData>(deps.queue, JOB_NAMES.CREATE_SKILL, options, deps.createHandler),

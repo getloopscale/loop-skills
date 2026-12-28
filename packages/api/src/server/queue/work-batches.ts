@@ -2,12 +2,24 @@ import type PgBoss from 'pg-boss';
 
 import { repeatAfterSettled } from '../time/repeat.js';
 
+/** Thrown by a handler whose job cannot run yet. The job goes back to the queue and loses no retry. */
+export class JobNotReadyError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'JobNotReadyError';
+  }
+}
+
+const NOT_READY_DELAY_SECONDS = 1;
+
 export interface WorkBatchesOptions<T> {
   readonly pollingIntervalSeconds: number;
   /** Jobs taken per poll and handled at the same time. */
   readonly batchSize: number;
   /** Jobs of a batch with the same key run one after the other, in queue order. */
   readonly orderKey?: (data: T) => string;
+  /** Database schema of the queue, when it is not the default one of pg-boss. */
+  readonly queueSchema?: string;
 }
 
 /**
@@ -24,13 +36,27 @@ export function workBatches<T extends object>(
   options: WorkBatchesOptions<T>,
   handle: (data: T, retryCount: number) => Promise<void>,
 ): () => Promise<void> {
-  const { pollingIntervalSeconds, batchSize, orderKey } = options;
+  const { pollingIntervalSeconds, batchSize, orderKey, queueSchema = 'pgboss' } = options;
   let stopped = false;
+
+  // pg-boss can only put a job back as a failed attempt. Without `started_on`, its next fetch
+  // does not count as a retry.
+  const putBack = (id: string): Promise<unknown> =>
+    queue.getDb().executeSql(
+      `UPDATE ${queueSchema}.job
+          SET state = 'created', started_on = NULL, start_after = now() + $3 * interval '1 second'
+        WHERE name = $1 AND id = $2 AND state = 'active'`,
+      [queueName, id, NOT_READY_DELAY_SECONDS],
+    );
 
   const settle = async (job: PgBoss.JobWithMetadata<T>): Promise<void> => {
     try {
       await handle(job.data, job.retryCount);
     } catch (err) {
+      if (err instanceof JobNotReadyError) {
+        await putBack(job.id);
+        return;
+      }
       await queue.fail(queueName, job.id, err instanceof Error ? err : new Error(String(err)));
       return;
     }

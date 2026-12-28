@@ -54,7 +54,8 @@ describeIntegration('job order and retries', () => {
         skillId, name: skillId, description: 'v0', payload: Buffer.from('v0'), contentHash: 'v0', frontmatter: {}, skillMd: 'v0',
       }),
     );
-  const acceptUpdate = async (boss: PgBoss, skillId: string, content: string): Promise<UpdateSkillJobData> => {
+  /** Accepts the update as the API does, up to the moment before its job is enqueued. */
+  const acceptOnly = async (skillId: string, content: string): Promise<UpdateSkillJobData> => {
     const job: UpdateSkillJobData = {
       workspaceId: WORKSPACE, operation_id: `op_${skillId}_${content}`, skill_id: skillId, trace_id: 't', mask: ['zippedFilesystem'],
       content_hash: content, payload_b64: Buffer.from(content).toString('base64'), frontmatter: {}, skill_md: content,
@@ -62,9 +63,13 @@ describeIntegration('job order and retries', () => {
     await inWorkspace(() =>
       createOperationsStore(scopedDb(), WORKSPACE).create({ operationId: job.operation_id, skillId, type: JOB_NAMES.UPDATE_SKILL, initialState: 'UPDATING' }),
     );
-    await boss.send(JOB_NAMES.UPDATE_SKILL, job, SKILL_SEND_OPTIONS);
     return job;
   };
+  const enqueue = (boss: PgBoss, job: UpdateSkillJobData) => boss.send(JOB_NAMES.UPDATE_SKILL, job, SKILL_SEND_OPTIONS);
+  const consume = (queue: PgBoss, handlers = buildWorkerHandlers(pool, createNoopLogger())) =>
+    registerWorker({ queue, queueSchema: SCHEMA, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...handlers });
+  const everyOperationDone = async (): Promise<boolean> =>
+    (await getPool().query("SELECT 1 FROM operations WHERE state <> 'ACTIVE'")).rows.length === 0;
   const currentContents = async (): Promise<string[]> =>
     (await getPool().query<{ skill_md: string }>(
       'SELECT r.skill_md FROM skills s JOIN skill_revisions r ON r.revision_id = s.latest_revision_id ORDER BY s.skill_id',
@@ -81,13 +86,10 @@ describeIntegration('job order and retries', () => {
     const boss = await replica();
     const skills = Array.from({ length: 12 }, (_, n) => `skill-${String(n).padStart(2, '0')}`);
     for (const id of skills) await createSkill(id);
-    for (const id of skills) for (const content of ['v1', 'v2', 'v3']) await acceptUpdate(boss, id, content);
+    for (const id of skills) for (const content of ['v1', 'v2', 'v3']) await enqueue(boss, await acceptOnly(id, content));
 
-    for (const queue of [boss, await replica()]) {
-      registerWorker({ queue, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, ...buildWorkerHandlers(pool, createNoopLogger()) });
-    }
-    await until('every update settled', async () =>
-      (await getPool().query("SELECT 1 FROM operations WHERE state <> 'ACTIVE'")).rows.length === 0);
+    for (const queue of [boss, await replica()]) consume(queue);
+    await until('every update settled', everyOperationDone);
     await stopReplicas();
 
     expect(await currentContents()).toEqual(skills.map(() => 'v3'));
@@ -96,19 +98,45 @@ describeIntegration('job order and retries', () => {
   it('an update waits for the one accepted before it, even when the older one is being retried', async () => {
     const boss = await replica();
     await createSkill('retried');
-    const older = await acceptUpdate(boss, 'retried', 'v1');
-    const newer = await acceptUpdate(boss, 'retried', 'v2');
-    const { updateHandler } = buildWorkerHandlers(pool, createNoopLogger());
-
+    for (const content of ['v1', 'v2']) await enqueue(boss, await acceptOnly('retried', content));
+    const handlers = buildWorkerHandlers(pool, createNoopLogger());
     const applied: string[] = [];
-    const newerDone = updateHandler(newer, 0).then(() => applied.push('v2'));
-    await new Promise((r) => setTimeout(r, 1_000));
-    await updateHandler(older, 1).then(() => applied.push('v1'));
-    await newerDone;
+    consume(boss, {
+      ...handlers,
+      updateHandler: async (job, retryCount) => {
+        if (job.skill_md === 'v1' && retryCount === 0) throw new Error('transient');
+        await handlers.updateHandler(job, retryCount);
+        applied.push(job.skill_md ?? '');
+      },
+    });
+    await until('both updates settled', everyOperationDone);
     await stopReplicas();
 
     expect(applied).toEqual(['v1', 'v2']);
     expect(await currentContents()).toEqual(['v2']);
+  });
+
+  it('an update enqueued before the one it waits for does not hold the worker', async () => {
+    const boss = await replica();
+    for (const id of ['crossed', 'neighbour']) await createSkill(id);
+    // The first request is still uploading its file when the second one is enqueued.
+    const older = await acceptOnly('crossed', 'v1');
+    await enqueue(boss, await acceptOnly('crossed', 'v2'));
+    consume(boss);
+    await new Promise((r) => setTimeout(r, 1_500));
+    const startedAt = Date.now();
+    await enqueue(boss, older);
+    await enqueue(boss, await acceptOnly('neighbour', 'v1'));
+
+    await until('every update settled', everyOperationDone);
+    const elapsed = Date.now() - startedAt;
+    await stopReplicas();
+
+    expect(await currentContents()).toEqual(['v2', 'v1']);
+    expect(elapsed).toBeLessThan(10_000);
+    // Waiting is not a failed attempt: the job keeps every retry it had.
+    expect((await getPool().query(`SELECT DISTINCT retry_count FROM ${SCHEMA}.job WHERE name = $1`, [JOB_NAMES.UPDATE_SKILL])).rows)
+      .toEqual([{ retry_count: 0 }]);
   });
 
   it('a retry that runs in another batch is not completed by the batch that failed it', async () => {
@@ -126,7 +154,7 @@ describeIntegration('job order and retries', () => {
     await boss.send(queue, { slow: false }, { retryLimit: 1, retryDelay: 1 });
     await boss.send(queue, { slow: true }, { retryLimit: 0 });
     for (const consumer of [boss, await replica()]) {
-      workBatches<{ slow: boolean }>(consumer, queue, { pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, batchSize: 2 }, handle);
+      workBatches<{ slow: boolean }>(consumer, queue, { queueSchema: SCHEMA, pollingIntervalSeconds: TEST_POLLING_INTERVAL_SECONDS, batchSize: 2 }, handle);
     }
 
     const state = async (): Promise<string | undefined> =>
