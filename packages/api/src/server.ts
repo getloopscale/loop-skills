@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 
 import { runMigrations } from 'loopscale-skills/migrate';
 
+import { archiveStorageFromEnv } from './server/archives/archive-storage.js';
 import { grantServiceRoles } from './server/db-roles.js';
 import { createPool } from './server/db.js';
 import { createJsonLogger } from './server/logger.js';
@@ -118,7 +119,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  const deps = { pool, queue, logger };
+  const archiveStorage = archiveStorageFromEnv(env);
+  const deps = { pool, queue, logger, ...(archiveStorage !== undefined ? { archiveStorage } : {}) };
   const stopTasks: Drainable = runsWorkers ? await startWorkers(deps) : () => Promise.resolve();
 
   let stopHttp: Drainable;

@@ -114,6 +114,8 @@ export interface NewSkillRevision {
   /** M27 — versão semântica da revisão. Ausente = skill não versionada (canal não a vê). */
   readonly version?: string;
   readonly payload: Buffer;
+  /** Key of the same zip in the bucket. Absent when none is configured. */
+  readonly archiveKey?: string;
   readonly contentHash: string;
   readonly frontmatter: Record<string, unknown>;
   /** M3: SKILL.md markdown text — embedding source captured at ingest. */
@@ -122,6 +124,8 @@ export interface NewSkillRevision {
 
 export interface RevisionPayload {
   readonly payload: Buffer;
+  /** Key of the same zip in the bucket. Absent when none is configured. */
+  readonly archiveKey?: string;
   /** M27 — versão semântica desta revisão. */
   readonly version?: string;
   readonly contentHash: string;
@@ -346,6 +350,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
           // e `''` faria `isNotNull` enxergar uma versão vazia que nenhum range casa.
           ...(input.version !== undefined ? { version: input.version } : {}),
           payload: input.payload,
+          ...(input.archiveKey !== undefined ? { archiveKey: input.archiveKey } : {}),
           contentHash: input.contentHash,
           frontmatter: input.frontmatter,
           skillMd: input.skillMd,
@@ -373,6 +378,7 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
             skillId,
             ...(rev.version !== undefined ? { version: rev.version } : {}),
             payload: rev.payload,
+            ...(rev.archiveKey !== undefined ? { archiveKey: rev.archiveKey } : {}),
             contentHash: rev.contentHash,
             frontmatter: rev.frontmatter,
             skillMd: rev.skillMd,

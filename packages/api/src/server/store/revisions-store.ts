@@ -16,6 +16,8 @@ export interface RevisionsStore {
   listBySkill(skillId: string): Promise<RevisionView[]>;
   /** A single revision by id (metadata). */
   getById(revisionId: string): Promise<RevisionView | undefined>;
+  /** Key of the archive in the bucket, or null while it is only in the database. */
+  getArchiveKey(revisionId: string): Promise<string | null>;
   /**
    * Bytes da revisão (M7). Separado de `getById` de propósito: o payload é o corpo
    * executável e pode ter megabytes, e embuti-lo no metadado faria toda listagem e todo
@@ -79,6 +81,15 @@ export function createRevisionsStore(db: Db, workspaceId: string): RevisionsStor
         .limit(1);
       const row = rows[0];
       return row === undefined ? undefined : toView(row);
+    },
+
+    async getArchiveKey(revisionId) {
+      const [row] = await db
+        .select({ archiveKey: skillRevisions.archiveKey })
+        .from(skillRevisions)
+        .where(and(eq(skillRevisions.workspaceId, workspaceId), eq(skillRevisions.revisionId, revisionId)))
+        .limit(1);
+      return row?.archiveKey ?? null;
     },
 
     async getPayload(revisionId) {

@@ -1,3 +1,5 @@
+import { type ArchiveStorage } from './archives/archive-storage.js';
+import { createSkillArchives } from './archives/skill-archives.js';
 import { workspaceScope } from './middleware/workspace-scope.js';
 import { type AuthVerifier, type QueryExecutor } from 'loopscale-skills';
 import {
@@ -58,6 +60,8 @@ export interface CreateAppOptions {
   readonly logger?: Logger;
   readonly payloadValidator?: PayloadValidator;
   readonly secretScanner?: SecretScanner;
+  /** The bucket of the skill archives. Absent, they stay in the database. */
+  readonly archiveStorage?: ArchiveStorage;
   readonly reservationHours?: number;
   readonly maxBodyBytes?: number;
   /** Injectable DNS resolver for the webhook SSRF guard (tests stub this). */
@@ -255,6 +259,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   });
 
   registerSkillsRoutes(app, {
+    ...(opts.archiveStorage !== undefined ? { archives: createSkillArchives(db, opts.archiveStorage) } : {}),
     skillsStoreFor: (ws: string) => createSkillsStore(scopedDb, ws),
     revisionsStoreFor: (ws: string) => createRevisionsStore(scopedDb, ws),
     operationsStoreFor: (ws: string) => createOperationsStore(scopedDb, ws),
