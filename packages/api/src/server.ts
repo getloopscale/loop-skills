@@ -75,13 +75,17 @@ const SHUTDOWN_DEADLINE_MS = 30_000;
 async function main(): Promise<void> {
   const logger = createJsonLogger();
   const env = process.env;
-  const uri = env['LOOPSKILLS_PG_URI'];
+  // An argument wins over the variable, so one deployment can run every process of the image
+  // with the same environment.
+  const kind = resolveProcessKind(process.argv[2] ?? env['LOOPSKILLS_PROCESS']);
+  // The role that owns the schema is usually not the one that serves.
+  const ownerUri = kind === 'migrate' ? env['LOOPSKILLS_MIGRATE_PG_URI'] : undefined;
+  const uri = ownerUri !== undefined && ownerUri !== '' ? ownerUri : env['LOOPSKILLS_PG_URI'];
   if (uri === undefined || uri === '') {
     logger.error({}, 'LOOPSKILLS_PG_URI is required — refusing to start');
     process.exit(1);
     return;
   }
-  const kind = resolveProcessKind(env['LOOPSKILLS_PROCESS']);
   const ownsSchema = kind === 'all' || kind === 'migrate';
   const runsWorkers = kind === 'all' || kind === 'worker';
   const port = Number(env['PORT'] ?? '8080');

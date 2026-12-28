@@ -47,7 +47,6 @@ export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promis
     for (const role of named) {
       await client.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${role}`);
       await client.query(`GRANT USAGE ON SCHEMA public, pgboss TO ${role}`);
-      await client.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO ${role}`);
     }
     if (roles.api !== undefined) {
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roles.api}`);

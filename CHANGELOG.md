@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `LOOPSKILLS_PROCESS` runs the HTTP API and the queue workers as separate processes of the same image: `api`, `worker`, `migrate`, or `all`, the default, which keeps everything in one process. `migrate` applies the migrations, creates the queues and grants `LOOPSKILLS_API_DB_ROLE` and `LOOPSKILLS_WORKER_DB_ROLE` the tables each process uses, then exits. It refuses a role that row-level security does not bind. (#224)
+- `LOOPSKILLS_PROCESS` runs the HTTP API and the queue workers as separate processes of the same image: `api`, `worker`, `migrate`, or `all`, the default, which keeps everything in one process. An argument of `server.js` selects the process too. `migrate` connects with `LOOPSKILLS_MIGRATE_PG_URI` when it is set, applies the migrations, creates the queues and grants `LOOPSKILLS_API_DB_ROLE` and `LOOPSKILLS_WORKER_DB_ROLE` the tables each process uses, then exits. It refuses a role that row-level security does not bind. (#224)
 
 ### Changed
 

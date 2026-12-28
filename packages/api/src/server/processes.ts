@@ -39,7 +39,7 @@ export function resolveProcessKind(value: string | undefined): ProcessKind {
   const wanted = (value ?? '').trim().toLowerCase() || 'all';
   const kind = PROCESS_KINDS.find((k) => k === wanted);
   if (kind === undefined) {
-    throw new Error(`LOOPSKILLS_PROCESS must be one of ${PROCESS_KINDS.join(', ')}, got ${JSON.stringify(value)}`);
+    throw new Error(`the process to run must be one of ${PROCESS_KINDS.join(', ')}, got ${JSON.stringify(value)}`);
   }
   return kind;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { resolveAppOptionsFromEnv } from '../../src/server.js';
+import { resolveProcessKind } from '../../src/server/processes.js';
 
 /**
  * O GATE QUE FALTAVA — a composição de PRODUÇÃO.
@@ -109,5 +110,17 @@ describe('teto da busca — variável ausente NÃO significa desligado', () => {
     expect(retrieveTimeoutMsFromEnv({ LOOPSKILLS_RETRIEVE_TIMEOUT_MS: '0' }), '"0" → desligado, explícito').toBe(0);
     expect(retrieveTimeoutMsFromEnv({ LOOPSKILLS_RETRIEVE_TIMEOUT_MS: '500' })).toBe(500);
     expect(retrieveTimeoutMsFromEnv({ LOOPSKILLS_RETRIEVE_TIMEOUT_MS: 'abc' }), 'lixo → padrão').toBe(3_000);
+  });
+});
+
+describe('the process to run', () => {
+  it('is everything in one process unless one is named', () => {
+    expect(resolveProcessKind(undefined)).toBe('all');
+    expect(resolveProcessKind('')).toBe('all');
+    expect(resolveProcessKind(' Worker ')).toBe('worker');
+  });
+
+  it('refuses an unknown name instead of starting everything', () => {
+    expect(() => resolveProcessKind('workers')).toThrow('all, api, worker, migrate');
   });
 });

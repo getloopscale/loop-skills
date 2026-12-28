@@ -15,8 +15,11 @@ import { buildZipBase64, skillMd } from './_helpers/zip.js';
  * system processes, each connected as its own role, on a database a `migrate` run prepared.
  */
 const DATABASE = 'loopskills_separate_processes';
+/** Owns the database and its tables, and is no superuser: what an operator gives the service. */
+const OWNER_ROLE = 'loopskills_test_owner';
 const API_ROLE = 'loopskills_test_api';
 const WORKER_ROLE = 'loopskills_test_worker';
+const ROLES = [OWNER_ROLE, API_ROLE, WORKER_ROLE];
 const PASSWORD = 'local-test-only';
 const PACKAGE_DIR = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -57,8 +60,8 @@ describeIntegration('API and workers as separate processes', () => {
   const launch = (kind: string, uri: string, extra: Record<string, string>): { child: ChildProcess; output: () => string } => {
     let output = '';
     // Only what the process needs: an embedding key of the host would turn the stub off.
-    const env = { PATH: process.env['PATH'] ?? '', LOOPSKILLS_PROCESS: kind, LOOPSKILLS_PG_URI: uri, ...extra };
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], { cwd: PACKAGE_DIR, env });
+    const env = { PATH: process.env['PATH'] ?? '', LOOPSKILLS_PG_URI: uri, ...extra };
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts', kind], { cwd: PACKAGE_DIR, env });
     child.stdout.on('data', (d: Buffer) => { output += d.toString(); });
     child.stderr.on('data', (d: Buffer) => { output += d.toString(); });
     return { child, output: () => output };
@@ -97,7 +100,7 @@ describeIntegration('API and workers as separate processes', () => {
   };
 
   const migrate = async (extra: Record<string, string>): Promise<{ code: number | null; output: string }> => {
-    const { child, output } = launch('migrate', uriFor(), extra);
+    const { child, output } = launch('migrate', uriFor(OWNER_ROLE), extra);
     const [code] = (await once(child, 'exit')) as [number | null];
     return { code, output: output() };
   };
@@ -120,12 +123,13 @@ describeIntegration('API and workers as separate processes', () => {
 
   beforeAll(async () => {
     await getPool().query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
-    await getPool().query(`CREATE DATABASE ${DATABASE}`);
-    for (const role of [API_ROLE, WORKER_ROLE]) {
+    for (const role of ROLES) {
       await getPool().query(`DROP ROLE IF EXISTS ${role}`);
       await getPool().query(`CREATE ROLE ${role} LOGIN PASSWORD '${PASSWORD}'`);
     }
+    await getPool().query(`CREATE DATABASE ${DATABASE} OWNER ${OWNER_ROLE}`);
     admin = new Pool({ connectionString: uriFor() });
+    await admin.query('CREATE EXTENSION IF NOT EXISTS vector');
     const { code, output } = await migrate({ LOOPSKILLS_API_DB_ROLE: API_ROLE, LOOPSKILLS_WORKER_DB_ROLE: WORKER_ROLE });
     expect(code, output).toBe(0);
   }, 90_000);
@@ -137,7 +141,7 @@ describeIntegration('API and workers as separate processes', () => {
   afterAll(async () => {
     await admin.end();
     await getPool().query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
-    for (const role of [API_ROLE, WORKER_ROLE]) await getPool().query(`DROP ROLE IF EXISTS ${role}`);
+    for (const role of ROLES) await getPool().query(`DROP ROLE IF EXISTS ${role}`);
     await closePool();
   });
 
