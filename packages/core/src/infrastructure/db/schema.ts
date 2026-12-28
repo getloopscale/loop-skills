@@ -328,6 +328,24 @@ export const embeddingBacklog = pgTable('embedding_backlog', {
   skillId: text('skill_id').notNull(),
 });
 
+/**
+ * Webhook deliveries that are neither delivered nor failed, maintained by a trigger on
+ * `webhook_deliveries` (migration 0022). Ids and times only, outside row-level security.
+ */
+export const webhookPendingDeliveries = pgTable('webhook_pending_deliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  createTime: timestamp('create_time', { withTimezone: true }).notNull(),
+  enqueuedAt: timestamp('enqueued_at', { withTimezone: true }),
+});
+
+/** Requests counted per principal or token in the current window (migration 0021). */
+export const requestCounters = pgTable('request_counters', {
+  bucketKey: text('bucket_key').primaryKey(),
+  count: integer('count').notNull(),
+  resetsAt: timestamp('resets_at', { withTimezone: true }).notNull(),
+});
+
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;

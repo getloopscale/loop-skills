@@ -3,6 +3,7 @@ import { afterAll, beforeEach, expect, it } from 'vitest';
 
 import { createDb } from '../../src/server/db.js';
 import { createNoopLogger } from '../../src/server/logger.js';
+import { createPendingDeliveriesStore } from '../../src/server/store/pending-deliveries-store.js';
 import { createWebhookEndpointsStore } from '../../src/server/store/webhook-endpoints-store.js';
 import {
   createWebhookDeliveryHandler,
@@ -22,6 +23,8 @@ class CountingSender implements WebhookSender {
   }
 }
 
+const pending = () => createPendingDeliveriesStore(createDb(getPool()));
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 const store = () => createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
 
 async function seedDelivery(id: string, opts: { active?: boolean; enqueue?: boolean } = {}): Promise<void> {
@@ -76,18 +79,17 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
     expect((await store().getDeliveryById('whd_ok'))?.attemptCount).toBe(1);
   });
 
-  it('listStuckDeliveries returns enqueued, non-terminal, old deliveries', async () => {
+  it('claimOverdue takes a delivery enqueued long ago and leaves a fresh one', async () => {
     await seedDelivery('stuck', { enqueue: true });
     await getPool().query("UPDATE webhook_deliveries SET enqueued_at = now() - interval '20 minutes' WHERE id = 'whd_stuck'");
-    const stuck = await store().listStuckDeliveries(new Date(Date.now() - 600_000), 10);
-    expect(stuck.map((d) => d.id)).toContain('whd_stuck');
-    // a freshly-enqueued delivery is NOT stuck.
     await seedDelivery('fresh', { enqueue: true });
-    const stuck2 = await store().listStuckDeliveries(new Date(Date.now() - 600_000), 10);
-    expect(stuck2.map((d) => d.id)).not.toContain('whd_fresh');
+
+    const claimed = await pending().claimOverdue(minutesAgo(1), minutesAgo(10), 10);
+
+    expect(claimed).toEqual([{ deliveryId: 'whd_stuck', workspaceId: DEFAULT_WORKSPACE_ID }]);
   });
 
-  it('concurrent claimOrphanedDeliveries hands out DISJOINT batches (FOR UPDATE SKIP LOCKED)', async () => {
+  it('concurrent claims hand out disjoint batches and lose none', async () => {
     const s = store();
     await s.create({ id: 'whe_c', url: 'https://hooks.example.com/in', secret: 'sek', eventTypes: null });
     for (let i = 0; i < 20; i++) {
@@ -95,13 +97,21 @@ describeIntegration('webhook delivery handler edges + DLQ + stuck + concurrent c
     }
     await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '5 minutes'");
 
-    // two reconcilers claim concurrently — no id appears in both batches, none lost.
-    const [a, b] = await Promise.all([
-      store().claimOrphanedDeliveries(new Date(), 20),
-      store().claimOrphanedDeliveries(new Date(), 20),
-    ]);
-    const ids = [...a, ...b].map((d) => d.id);
-    expect(new Set(ids).size).toBe(ids.length); // disjoint — no double-claim
-    expect(ids.length).toBe(20); // none lost
+    const claims = await Promise.all([1, 2].map(() => pending().claimOverdue(minutesAgo(1), minutesAgo(10), 20)));
+
+    const ids = claims.flat().map((d) => d.deliveryId);
+    expect(ids).toHaveLength(20);
+    expect(new Set(ids).size).toBe(20);
+  });
+
+  it('a settled delivery, or one whose endpoint was deleted, is no longer pending', async () => {
+    for (const id of ['delivered', 'failed', 'cascade', 'open']) await seedDelivery(id);
+    await store().markDelivered('whd_delivered');
+    await store().markFailed('whd_failed');
+    await getPool().query("DELETE FROM webhook_endpoints WHERE id = 'whe_cascade'");
+
+    const { rows } = await getPool().query('SELECT delivery_id FROM webhook_pending_deliveries');
+
+    expect(rows).toEqual([{ delivery_id: 'whd_open' }]);
   });
 });

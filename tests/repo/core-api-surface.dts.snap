@@ -2455,6 +2455,144 @@ export declare const embeddingBacklog: import("drizzle-orm/pg-core").PgTableWith
     };
     dialect: "pg";
 }>;
+/**
+ * Webhook deliveries that are neither delivered nor failed, maintained by a trigger on
+ * `webhook_deliveries` (migration 0022). Ids and times only, outside row-level security.
+ */
+export declare const webhookPendingDeliveries: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "webhook_pending_deliveries";
+    schema: undefined;
+    columns: {
+        deliveryId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "delivery_id";
+            tableName: "webhook_pending_deliveries";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        workspaceId: import("drizzle-orm/pg-core").PgColumn<{
+            name: "workspace_id";
+            tableName: "webhook_pending_deliveries";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        createTime: import("drizzle-orm/pg-core").PgColumn<{
+            name: "create_time";
+            tableName: "webhook_pending_deliveries";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        enqueuedAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "enqueued_at";
+            tableName: "webhook_pending_deliveries";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: false;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
+/** Requests counted per principal or token in the current window (migration 0021). */
+export declare const requestCounters: import("drizzle-orm/pg-core").PgTableWithColumns<{
+    name: "request_counters";
+    schema: undefined;
+    columns: {
+        bucketKey: import("drizzle-orm/pg-core").PgColumn<{
+            name: "bucket_key";
+            tableName: "request_counters";
+            dataType: "string";
+            columnType: "PgText";
+            data: string;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: true;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: [string, ...string[]];
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        count: import("drizzle-orm/pg-core").PgColumn<{
+            name: "count";
+            tableName: "request_counters";
+            dataType: "number";
+            columnType: "PgInteger";
+            data: number;
+            driverParam: string | number;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+        resetsAt: import("drizzle-orm/pg-core").PgColumn<{
+            name: "resets_at";
+            tableName: "request_counters";
+            dataType: "date";
+            columnType: "PgTimestamp";
+            data: Date;
+            driverParam: string;
+            notNull: true;
+            hasDefault: false;
+            isPrimaryKey: false;
+            isAutoincrement: false;
+            hasRuntimeDefault: false;
+            enumValues: undefined;
+            baseColumn: never;
+            identity: undefined;
+            generated: undefined;
+        }, {}, {}>;
+    };
+    dialect: "pg";
+}>;
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 export type EmbeddingRow = typeof embeddings.$inferSelect;
@@ -3386,10 +3524,11 @@ export type InstallEventRow = typeof installEvents.$inferSelect;
 /**
  * Tenant-scoped pool — where the request's workspace meets the connection.
  *
- * Wraps a `pg.Pool` so that every connection it hands out has already had
- * `app.workspace_id` set from the ambient scope. The fail-closed RLS policies
- * installed by migration 0016 read that setting, so a statement can only touch
- * rows belonging to the workspace the request was authenticated for.
+ * Wraps a `pg.Pool` so that every statement of a connection it hands out runs in
+ * a transaction where `app.workspace_id` is set from the ambient scope. The
+ * fail-closed RLS policies installed by migration 0016 read that setting, so a
+ * statement can only touch rows belonging to the workspace the request was
+ * authenticated for.
  *
  * WHY A WRAPPER AND NOT A CHANGED CALL SITE. Tenant-scoped statements are spread
  * across the whole data layer of this package. Threading a
@@ -3400,7 +3539,7 @@ export type InstallEventRow = typeof installEvents.$inferSelect;
  *
  * ORDER OF DEFENCE, weakest to strongest:
  *   1. the `workspace_id = $n` predicates the code already writes
- *   2. this wrapper, which sets the context on every connection
+ *   2. this wrapper, which sets the context in every transaction
  *   3. the database policies, which admit nothing without that context
  *
  * Each layer is independent. Any one of them alone would have prevented the

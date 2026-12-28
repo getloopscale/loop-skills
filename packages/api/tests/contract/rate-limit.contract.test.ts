@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createRateLimiter } from '../../src/server/middleware/rate-limit.js';
+import { type RequestCounter } from '../../src/server/middleware/request-counter.js';
 import { type AppEnv } from '../../src/server/principal-context.js';
 
 /**
@@ -12,6 +13,20 @@ import { type AppEnv } from '../../src/server/principal-context.js';
  * legítimo". A mitigação é o `Retry-After`: sem ele o cliente não sabe quando voltar, retenta
  * imediatamente, e o limite vira amplificador de carga em vez de contenção.
  */
+
+/** A fixed window on a clock the test moves. The shared PostgreSQL counter has its own suite. */
+function createMemoryCounter(now: () => number): RequestCounter {
+  const windows = new Map<string, { count: number; resetsAt: number }>();
+  return {
+    hit(key, _limit, windowMs) {
+      let w = windows.get(key);
+      if (w === undefined || now() >= w.resetsAt) w = { count: 0, resetsAt: now() + windowMs };
+      w.count += 1;
+      windows.set(key, w);
+      return Promise.resolve({ count: w.count, resetsInMs: w.resetsAt - now() });
+    },
+  };
+}
 
 const p = (workspaceId: string, userId: string | null): Principal => ({
   workspaceId,
@@ -26,7 +41,7 @@ function appFor(principal: Principal, config: { read: number; write: number; win
     c.set('principal', principal);
     await next();
   });
-  app.use('*', createRateLimiter({ config, now: () => clock.t }));
+  app.use('*', createRateLimiter({ config, counter: createMemoryCounter(() => clock.t) }));
   app.get('/r', (c) => c.json({ ok: true }));
   app.post('/w', (c) => c.json({ ok: true }));
   return app;

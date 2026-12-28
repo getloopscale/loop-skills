@@ -124,19 +124,19 @@ describeIntegration('webhook endpoints CRUD + store (T3.1-T3.3)', () => {
     expect(row?.attemptCount).toBe(1);
   });
 
-  it('claimOrphanedDeliveries recovers an un-enqueued delivery exactly once', async () => {
+  it('restampUnsettled skips settled deliveries and those of another workspace', async () => {
     const store = createWebhookEndpointsStore(createDb(getPool()), DEFAULT_WORKSPACE_ID);
     await store.create({ id: 'whe_o', url: 'https://o.example', secret: 's', eventTypes: null });
-    const orphan = `whd_${createId()}`;
-    await store.recordDelivery({ id: orphan, endpointId: 'whe_o', eventType: 'skill.created', traceId: 'tr-test', payload: {} });
-    // make it "old" so the orphan window (anything older than now) catches it.
-    await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '10 minutes' WHERE id = $1", [orphan]);
+    const [open, settled] = [`whd_${createId()}`, `whd_${createId()}`];
+    for (const id of [open, settled]) {
+      await store.recordDelivery({ id, endpointId: 'whe_o', eventType: 'skill.created', traceId: 'tr-test', payload: {} });
+    }
+    await store.markDelivered(settled);
 
-    const claimed = await store.claimOrphanedDeliveries(new Date(), 10);
-    expect(claimed.map((r) => r.id)).toContain(orphan);
+    expect(await createWebhookEndpointsStore(createDb(getPool()), 'ws_other').restampUnsettled([open])).toEqual([]);
+    const restamped = await store.restampUnsettled([open, settled]);
 
-    // second sweep finds nothing — enqueued_at was stamped on claim.
-    const again = await store.claimOrphanedDeliveries(new Date(), 10);
-    expect(again.map((r) => r.id)).not.toContain(orphan);
+    expect(restamped.map((r) => r.id)).toEqual([open]);
+    expect(restamped[0]?.enqueuedAt).not.toBeNull();
   });
 });

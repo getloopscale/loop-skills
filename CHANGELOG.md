@@ -7,13 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `LOOPSKILLS_PROCESS` runs the HTTP API and the queue workers as separate processes of the same image: `api`, `worker`, `migrate`, or `all`, the default, which keeps everything in one process. `migrate` applies the migrations, creates the queues and grants `LOOPSKILLS_API_DB_ROLE` and `LOOPSKILLS_WORKER_DB_ROLE` the tables each process uses, then exits. It refuses a role that row-level security does not bind. (#224)
+
+### Changed
+
+- The workers take several jobs per poll: up to 4 publishes, 20 embeddings and 20 webhook deliveries at the same time in each replica, where they took one job per second from each queue. Updates of the same skill taken in one poll still run in order. (#231)
+
 ### Fixed
 
 - Published skills get their vector again, so semantic search finds them. The embed worker read the database without naming a workspace and every job failed, while `hybrid` search kept answering from keywords only. Skills published since 0.16.0 without a vector are embedded when the server starts after the upgrade. (#229)
 - Search and `GET /v1/skills/{id}/instructions` find public skills of other workspaces. Row-level security hid them, so the public catalog was always empty for a deployment whose database role is not a superuser. Other workspaces can read the current revision only, and cannot change it. (#230)
+- Rate limits and distribution quotas hold across replicas. Each replica counted in its own memory, so a client got its limit once per replica, and a restart reset the count. The counts now live in PostgreSQL. (#224)
+- The webhook reconciler reads only the deliveries that are overdue, where it used to visit every workspace on each sweep. A sweep ends within its 30 s interval with 50,000 workspaces, and two sweeps never run at the same time, in one replica or in several. (#231)
 
 ### Security
 
+- Workspaces stay isolated behind a connection pooler in transaction mode, such as PgBouncer. The workspace was set on the connection, and the pooler could hand that connection to a request of another workspace: 33 of 200 reads returned another workspace's skills in the regression test. It is now set inside the transaction of each statement. (#224)
 - The image takes Debian's fix for CVE-2026-150246 in `login` and `passwd`: every publish run now upgrades the Debian packages again instead of reusing the upgrade layer from the build cache, and the `node:22-slim` base is pinned by digest (#225).
 
 ## [0.19.0] - 2026-12-14
