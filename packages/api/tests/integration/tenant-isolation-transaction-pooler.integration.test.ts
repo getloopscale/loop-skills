@@ -12,6 +12,7 @@
  * connections, so the requests below cannot each get one.
  */
 import { tenantScopedPool, withWorkspaceScope } from 'loopscale-skills';
+import { runMigrations } from 'loopscale-skills/migrate';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
@@ -25,6 +26,7 @@ import {
 
 const APP_ROLE = 'skills_app_pooled_test';
 const APP_PASSWORD = 'pooled-test';
+const MIGRATED_DATABASE = 'skills_pooled_migration';
 const WORKSPACES = ['ws-pooled-a', 'ws-pooled-b'] as const;
 const SKILLS_PER_WORKSPACE = 3;
 const INTERLEAVED_REQUESTS = 200;
@@ -34,6 +36,8 @@ let pooledRaw: pg.Pool;
 let scoped: pg.Pool;
 
 async function dropRole(owner: pg.Pool): Promise<void> {
+  // The role owns this database, so one left by an interrupted run would keep the role.
+  await owner.query(`DROP DATABASE IF EXISTS ${MIGRATED_DATABASE} WITH (FORCE)`);
   const exists = await owner.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [APP_ROLE]);
   if (exists.rowCount === 0) return;
   await owner.query(`DROP OWNED BY ${APP_ROLE}`);
@@ -209,4 +213,32 @@ describeIntegration('tenant isolation holds behind a transaction pooler', () => 
     const { rows } = await pooledRaw.query(`SELECT 1 FROM skills`);
     expect(rows).toHaveLength(0);
   });
+
+  it('the schema is not migrated through the pooler, and an up-to-date one starts through it', async () => {
+    await getPool().query(`CREATE DATABASE ${MIGRATED_DATABASE} OWNER ${APP_ROLE}`);
+    const address = (user: string, password: string): string => {
+      const uri = new URL(PG_URI);
+      Object.assign(uri, { pathname: `/${MIGRATED_DATABASE}`, username: user, password });
+      return uri.toString();
+    };
+    const admin = new pg.Pool({ connectionString: address(new URL(PG_URI).username, new URL(PG_URI).password) });
+    const direct = new pg.Pool({ connectionString: address(APP_ROLE, APP_PASSWORD) });
+    const pooled = await startTransactionPooler(address(APP_ROLE, APP_PASSWORD), APP_ROLE, APP_PASSWORD);
+    const throughPooler = new pg.Pool({ connectionString: pooled.uri });
+    try {
+      await admin.query('CREATE EXTENSION vector');
+
+      await expect(runMigrations(throughPooler)).rejects.toThrow('LOOPSKILLS_MIGRATE_PG_URI');
+      expect((await direct.query("SELECT 1 FROM pg_tables WHERE tablename = 'skills'")).rows).toEqual([]);
+
+      await runMigrations(direct);
+      await expect(runMigrations(throughPooler)).resolves.toBeUndefined();
+    } finally {
+      await throughPooler.end();
+      pooled.stop();
+      await direct.end();
+      await admin.end();
+      await getPool().query(`DROP DATABASE IF EXISTS ${MIGRATED_DATABASE} WITH (FORCE)`);
+    }
+  }, 120_000);
 });

@@ -14,8 +14,8 @@ CREATE TABLE IF NOT EXISTS public.embedding_backlog (
 
 --> statement-breakpoint
 -- FORCE ROW LEVEL SECURITY hides every row from the owner that runs the copy. Lifting it would
--- lock the table for as long as the copy takes, so the owner gets a policy that only this
--- session satisfies, and it is dropped at the end.
+-- lock the table for as long as the copy takes, so the owner gets a policy that is satisfied
+-- only inside the transaction of the copy, and it is dropped at the end.
 DROP POLICY IF EXISTS skills_migration_read ON public.skills;
 CREATE POLICY skills_migration_read ON public.skills
   FOR SELECT TO CURRENT_USER
@@ -26,17 +26,17 @@ CREATE POLICY embeddings_migration_read ON public.embeddings
   FOR SELECT TO CURRENT_USER
   USING (current_setting('app.migration_reads_all', true) = 'on');
 --> statement-breakpoint
-SELECT set_config('app.migration_reads_all', 'on', false);
---> statement-breakpoint
-INSERT INTO public.embedding_backlog (revision_id, workspace_id, skill_id)
-SELECT s.latest_revision_id, s.workspace_id, s.skill_id
-  FROM public.skills s
- WHERE s.deleted_at IS NULL
-   AND s.latest_revision_id IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM public.embeddings e WHERE e.revision_id = s.latest_revision_id)
-ON CONFLICT DO NOTHING;
---> statement-breakpoint
-SELECT set_config('app.migration_reads_all', '', false);
+DO $$
+BEGIN
+    PERFORM set_config('app.migration_reads_all', 'on', true);
+    INSERT INTO public.embedding_backlog (revision_id, workspace_id, skill_id)
+    SELECT s.latest_revision_id, s.workspace_id, s.skill_id
+      FROM public.skills s
+     WHERE s.deleted_at IS NULL
+       AND s.latest_revision_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM public.embeddings e WHERE e.revision_id = s.latest_revision_id)
+    ON CONFLICT DO NOTHING;
+END $$;
 --> statement-breakpoint
 DROP POLICY skills_migration_read ON public.skills;
 --> statement-breakpoint

@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Loading the instructions of a public skill of another workspace needs `?publisher=`, with the value search returned. Without it the answer is 409 `publisher_required`. Skill ids are unique inside a workspace only, so an id alone could load the skill of whoever published it last. (#235)
 - Vector search reads the vectors of the caller's workspace and takes the public ones from an index of their own, instead of comparing the query with every public vector. Public results are approximate, except when a category is given. (#235)
 - Each migration commits by itself, and one that cannot get a table lock within 3 s lets the waiting queries through and tries again. Indexes are built without blocking writes. The migrations of an upgrade used to share one transaction, which blocked every read and write on `skills` for 88 s with 874,300 skills. (#235)
+- Pending migrations need a direct connection to PostgreSQL. A pooler in transaction mode can run each statement on another connection, so the process refuses to migrate through one, and starts normally when nothing is pending. `LOOPSKILLS_MIGRATE_PG_URI` gives the direct address, now also for a process of kind `all`. (#237)
 - The workers take several jobs per poll: up to 4 publishes, 20 embeddings and 20 webhook deliveries at the same time in each replica, where they took one job per second from each queue. Operations on the same skill still apply in the order they were accepted, also across replicas. (#231)
 
 ### Fixed
@@ -26,8 +27,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Search and `GET /v1/skills/{id}/instructions` find public skills of other workspaces. Row-level security hid them, so the public catalog was always empty for a deployment whose database role is not a superuser. Other workspaces can read the current revision only, and cannot change it. (#230)
 - Rate limits and distribution quotas hold across replicas. Each replica counted in its own memory, so a client got its limit once per replica, and a restart reset the count. The counts now live in PostgreSQL. (#224)
 - The webhook reconciler reads only the deliveries that are overdue, where it used to visit every workspace on each sweep. A sweep ends within its 30 s interval with 50,000 workspaces, and two sweeps never run at the same time, in one replica or in several. (#231)
-
-- An update that runs after its skill was deleted fails, instead of adding a version to the deleted skill. (#235)
+- An update that runs after its skill was deleted fails, instead of adding a version to the deleted skill or changing its name and description. (#235, #237)
+- A job that never ends no longer stops the worker that took it: it fails when it expires, after 15 minutes or 60 s for a webhook delivery, and is tried again. Requests to the OpenAI embeddings API give up after 30 s, where the client waited 10 minutes. (#237)
 
 ### Security
 

@@ -22,6 +22,19 @@ export interface WorkBatchesOptions<T> {
   readonly queueSchema?: string;
 }
 
+/** pg-boss hands an expired job to another worker, so waiting longer than that only holds the batch. */
+async function withinExpiry(work: Promise<void>, seconds: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`the job did not end in ${seconds} s`)), seconds * 1_000);
+  });
+  try {
+    await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Consumes a queue in batches, settling each job by itself, as soon as it ends. Returns the step
  * that stops taking jobs and waits for those in progress.
@@ -51,7 +64,7 @@ export function workBatches<T extends object>(
 
   const settle = async (job: PgBoss.JobWithMetadata<T>): Promise<void> => {
     try {
-      await handle(job.data, job.retryCount);
+      await withinExpiry(handle(job.data, job.retryCount), job.expireInSeconds);
     } catch (err) {
       if (err instanceof JobNotReadyError) {
         await putBack(job.id);

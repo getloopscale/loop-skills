@@ -39,28 +39,27 @@ FOR EACH ROW EXECUTE FUNCTION public.track_pending_webhook_delivery();
 
 --> statement-breakpoint
 -- FORCE ROW LEVEL SECURITY hides every row from the owner that runs the copy. Lifting it would
--- lock the table for as long as the copy takes, so the owner gets a policy that only this
--- session satisfies, and it is dropped at the end.
+-- lock the table for as long as the copy takes, so the owner gets a policy that is satisfied
+-- only inside the transaction of the copy, and it is dropped at the end.
 DROP POLICY IF EXISTS webhook_deliveries_migration_read ON public.webhook_deliveries;
 CREATE POLICY webhook_deliveries_migration_read ON public.webhook_deliveries
   FOR SELECT TO CURRENT_USER
   USING (current_setting('app.migration_reads_all', true) = 'on');
 --> statement-breakpoint
-SELECT set_config('app.migration_reads_all', 'on', false);
---> statement-breakpoint
-INSERT INTO public.webhook_pending_deliveries (delivery_id, workspace_id, create_time, enqueued_at)
-SELECT id, workspace_id, create_time, enqueued_at
-  FROM public.webhook_deliveries
- WHERE delivered_at IS NULL AND failed_at IS NULL
-ON CONFLICT DO NOTHING;
---> statement-breakpoint
--- Those settled while the copy ran: the trigger removed nothing, because it came first.
-DELETE FROM public.webhook_pending_deliveries p
- WHERE NOT EXISTS (
-   SELECT 1 FROM public.webhook_deliveries d
-    WHERE d.id = p.delivery_id AND d.delivered_at IS NULL AND d.failed_at IS NULL
- );
---> statement-breakpoint
-SELECT set_config('app.migration_reads_all', '', false);
+DO $$
+BEGIN
+    PERFORM set_config('app.migration_reads_all', 'on', true);
+    INSERT INTO public.webhook_pending_deliveries (delivery_id, workspace_id, create_time, enqueued_at)
+    SELECT id, workspace_id, create_time, enqueued_at
+      FROM public.webhook_deliveries
+     WHERE delivered_at IS NULL AND failed_at IS NULL
+    ON CONFLICT DO NOTHING;
+    -- Those settled while the copy ran: the trigger removed nothing, because it came first.
+    DELETE FROM public.webhook_pending_deliveries p
+     WHERE NOT EXISTS (
+       SELECT 1 FROM public.webhook_deliveries d
+        WHERE d.id = p.delivery_id AND d.delivered_at IS NULL AND d.failed_at IS NULL
+     );
+END $$;
 --> statement-breakpoint
 DROP POLICY webhook_deliveries_migration_read ON public.webhook_deliveries;

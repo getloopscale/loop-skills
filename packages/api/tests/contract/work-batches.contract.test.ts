@@ -13,7 +13,7 @@ interface Job {
 /** Consumes the given batches from a queue double, then finds the queue empty. */
 async function consume(batches: Job[][], handle: (data: Job) => Promise<void>, batchSize = 3) {
   const pending = batches.map((batch) =>
-    batch.map((data) => ({ id: `${data.skill}-${data.n}`, data, retryCount: 0, priority: 0, createdOn: new Date(data.n) })));
+    batch.map((data) => ({ id: `${data.skill}-${data.n}`, data, retryCount: 0, priority: 0, expireInSeconds: 60, createdOn: new Date(data.n) })));
   const queue = Object.assign(new EventEmitter(), {
     fetch: vi.fn(() => Promise.resolve(pending.shift() ?? [])),
     complete: vi.fn<(name: string, id: string) => Promise<void>>().mockResolvedValue(),
@@ -59,8 +59,8 @@ describe('workBatches', () => {
     const broken = new Error('connection lost');
     const queue = Object.assign(new EventEmitter(), {
       fetch: vi.fn()
-        .mockResolvedValueOnce([{ id: '1', data: { skill: 'a', n: 1 }, retryCount: 0, priority: 0, createdOn: new Date() }])
-        .mockResolvedValueOnce([{ id: '2', data: { skill: 'b', n: 2 }, retryCount: 0, priority: 0, createdOn: new Date() }])
+        .mockResolvedValueOnce([{ id: '1', data: { skill: 'a', n: 1 }, retryCount: 0, priority: 0, expireInSeconds: 60, createdOn: new Date() }])
+        .mockResolvedValueOnce([{ id: '2', data: { skill: 'b', n: 2 }, retryCount: 0, priority: 0, expireInSeconds: 60, createdOn: new Date() }])
         .mockResolvedValue([]),
       complete: vi.fn().mockRejectedValueOnce(broken).mockResolvedValue(undefined),
       fail: vi.fn(),
@@ -73,6 +73,24 @@ describe('workBatches', () => {
 
     await vi.waitFor(() => expect(handled).toEqual(['a', 'b']));
     expect(reported).toEqual([broken]);
+  });
+
+  it('fails a job that outlives its expiry and goes on to the next batch', async () => {
+    const handled: string[] = [];
+    const job = (id: string) => ({ id, data: { skill: id, n: 1 }, retryCount: 0, priority: 0, expireInSeconds: 0.05, createdOn: new Date() });
+    const queue = Object.assign(new EventEmitter(), {
+      fetch: vi.fn().mockResolvedValueOnce([job('hangs')]).mockResolvedValueOnce([job('next')]).mockResolvedValue([]),
+      complete: vi.fn<(name: string, id: string) => Promise<void>>().mockResolvedValue(),
+      fail: vi.fn<(name: string, id: string, err: Error) => Promise<void>>().mockResolvedValue(),
+    });
+    stops.push(workBatches<Job>(queue as unknown as PgBoss, 'q', { pollingIntervalSeconds: 0.01, batchSize: 3 }, (d) => {
+      handled.push(d.skill);
+      return d.skill === 'hangs' ? new Promise(() => undefined) : Promise.resolve();
+    }));
+
+    await vi.waitFor(() => expect(handled).toEqual(['hangs', 'next']));
+    expect(queue.fail.mock.calls.map(([, id]) => id)).toEqual(['hangs']);
+    await vi.waitFor(() => expect(queue.complete.mock.calls).toEqual([['q', 'next']]));
   });
 
   it('stopping waits for the job in progress and takes no other', async () => {

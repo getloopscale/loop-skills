@@ -80,8 +80,8 @@ async function main(): Promise<void> {
   // with the same environment.
   const kind = resolveProcessKind(process.argv[2] ?? env['LOOPSKILLS_PROCESS']);
   // The role that owns the schema is usually not the one that serves.
-  const ownerUri = kind === 'migrate' ? env['LOOPSKILLS_MIGRATE_PG_URI'] : undefined;
-  const uri = ownerUri !== undefined && ownerUri !== '' ? ownerUri : env['LOOPSKILLS_PG_URI'];
+  const migrateUri = env['LOOPSKILLS_MIGRATE_PG_URI'] === '' ? undefined : env['LOOPSKILLS_MIGRATE_PG_URI'];
+  const uri = kind === 'migrate' && migrateUri !== undefined ? migrateUri : env['LOOPSKILLS_PG_URI'];
   if (uri === undefined || uri === '') {
     logger.error({}, 'LOOPSKILLS_PG_URI is required — refusing to start');
     process.exit(1);
@@ -100,7 +100,9 @@ async function main(): Promise<void> {
   // tables answers 200 on health and 500 on everything else. `api` and `worker` may connect as
   // roles that cannot change the schema, so they expect a `migrate` run to have prepared it.
   if (ownsSchema) {
-    await runMigrations(pool);
+    const migrating = migrateUri === undefined || migrateUri === uri ? pool : createPool(migrateUri, logger);
+    await runMigrations(migrating);
+    if (migrating !== pool) await migrating.end();
     logger.info({}, 'schema applied');
   }
   await queue.start();
