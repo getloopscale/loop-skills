@@ -31,14 +31,14 @@ const INTERVAL_MS = 1_000;
 const HEARTBEAT = 'webhook reconciler heartbeat';
 
 describe('startWebhookReconciler heartbeat', () => {
-  let stop: (() => void) | undefined;
+  let stop: (() => Promise<void>) | undefined;
 
   beforeEach(() => {
     vi.useFakeTimers();
   });
 
   afterEach(() => {
-    stop?.();
+    void stop?.();
     stop = undefined;
     vi.useRealTimers();
   });

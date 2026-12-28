@@ -12,8 +12,9 @@ import {
 } from './queue/queue.js';
 import { createApiKeysStore } from './store/api-keys-store.js';
 import { createOperationsStore } from './store/operations-store.js';
+import { createPendingDeliveriesStore } from './store/pending-deliveries-store.js';
 import { createSkillsStore } from './store/skills-store.js';
-import { createWebhookEndpointsStore, listWebhookWorkspaces } from './store/webhook-endpoints-store.js';
+import { createWebhookEndpointsStore } from './store/webhook-endpoints-store.js';
 import {
   createWebhookDeliveryHandler,
   createWebhookDlqHandler,
@@ -105,7 +106,7 @@ export function buildWebhookPipeline(deps: WebhookPipelineDeps): WebhookPipeline
     deliveryHandler: createWebhookDeliveryHandler({ endpointsStoreFor, sender: deps.sender, logger: deps.logger }),
     dlqHandler: createWebhookDlqHandler({ endpointsStoreFor, logger: deps.logger }),
     reconciler: createWebhookReconciler({
-      listWorkspaces: () => listWebhookWorkspaces(rawDb),
+      pending: createPendingDeliveriesStore(rawDb),
       endpointsStoreFor,
       queue: deps.queue,
       logger: deps.logger,

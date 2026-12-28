@@ -1,0 +1,70 @@
+import type { Pool } from 'pg';
+
+export interface ServiceRoles {
+  /** Role of the HTTP process. */
+  readonly api?: string;
+  /** Role of the background workers. */
+  readonly worker?: string;
+}
+
+const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/** What the workers read and write. Credentials, members and bundles are left out. */
+const WORKER_TABLES = [
+  'skills',
+  'skill_revisions',
+  'embeddings',
+  'embedding_backlog',
+  'operations',
+  'webhook_endpoints',
+  'webhook_deliveries',
+  'webhook_pending_deliveries',
+  'request_counters',
+] as const;
+
+/**
+ * Grants each process the tables it uses. Runs after the migrations, as the role that owns the
+ * schema. The roles themselves are created by whoever operates the database; row-level security
+ * binds them because neither owns the tables nor may hold BYPASSRLS, which is checked here.
+ */
+export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promise<void> {
+  const named = [roles.api, roles.worker].filter((role): role is string => role !== undefined);
+  for (const role of named) {
+    if (!ROLE_NAME.test(role)) throw new Error(`invalid database role name: ${JSON.stringify(role)}`);
+    const { rows } = await pool.query<{ exempt: boolean }>(
+      'SELECT rolsuper OR rolbypassrls AS exempt FROM pg_roles WHERE rolname = $1',
+      [role],
+    );
+    if (rows[0] === undefined) throw new Error(`database role ${role} does not exist`);
+    if (rows[0].exempt) {
+      throw new Error(`database role ${role} is exempt from row-level security, which separates the workspaces`);
+    }
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const role of named) {
+      await client.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${role}`);
+      await client.query(`GRANT USAGE ON SCHEMA public, pgboss TO ${role}`);
+    }
+    if (roles.api !== undefined) {
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roles.api}`);
+      await client.query(`REVOKE ALL ON public.embedding_backlog FROM ${roles.api}`);
+      // It enqueues jobs and never consumes them.
+      await client.query(`GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA pgboss TO ${roles.api}`);
+    }
+    if (roles.worker !== undefined) {
+      await client.query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON ${WORKER_TABLES.map((t) => `public.${t}`).join(', ')} TO ${roles.worker}`,
+      );
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA pgboss TO ${roles.worker}`);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}

@@ -10,6 +10,7 @@ import {
   EMBED_SKILL_SINGLETON_SECONDS,
   JOB_NAMES,
 } from '../queue/queue.js';
+import { workBatches } from '../queue/work-batches.js';
 import { type EmbeddingsStore, embedSourceText } from '../store/embeddings-store.js';
 import { type OnOperationTerminal } from '../worker.js';
 
@@ -104,6 +105,9 @@ export function createEmbedEnqueuer(deps: {
   };
 }
 
+/** Embeddings requested at the same time by one replica. Most of each is the provider's latency. */
+const EMBED_BATCH_SIZE = 20;
+
 export interface RegisterEmbedWorkerDeps {
   readonly queue: PgBoss;
   readonly handler: EmbedSkillHandler;
@@ -123,14 +127,11 @@ export interface RegisterEmbedWorkerDeps {
 export async function registerEmbedWorker(deps: RegisterEmbedWorkerDeps): Promise<void> {
   const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
   const deadLetterPollingIntervalSeconds = deps.pollingIntervalSeconds ?? 2;
-  await deps.queue.work<EmbedSkillJobData>(
+  await workBatches<EmbedSkillJobData>(
+    deps.queue,
     JOB_NAMES.EMBED_SKILL,
-    { pollingIntervalSeconds },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.handler(job.data);
-      }
-    },
+    { pollingIntervalSeconds, batchSize: EMBED_BATCH_SIZE },
+    (data) => deps.handler(data),
   );
   await deps.queue.work<EmbedSkillJobData>(
     EMBED_SKILL_DLQ_QUEUE_NAME,

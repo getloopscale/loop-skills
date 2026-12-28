@@ -14,10 +14,10 @@ not kill the container.
 The image applies its own migrations at boot, under an advisory lock. Check the boot log first:
 
 ```bash
-docker logs <container> 2>&1 | grep 'schema aplicado'
+docker logs <container> 2>&1 | grep 'schema applied'
 ```
 
-**A `schema aplicado` line is NOT proof that every migration ran.** The migrator reads
+**A `schema applied` line is NOT proof that every migration ran.** The migrator reads
 `meta/_journal.json`, not the directory: a `.sql` file with no journal entry is invisible to
 it, and the boot reports success having skipped it. Measured on 2026-08-05 —
 `0015_unique_skill_version.sql` was hand-written instead of generated, never entered the

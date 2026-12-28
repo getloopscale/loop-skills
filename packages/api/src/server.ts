@@ -1,33 +1,21 @@
 import { pathToFileURL } from 'node:url';
 
-import { serve } from '@hono/node-server';
-import { tenantScopedPool } from 'loopscale-skills';
-import { assertEmbeddingDim } from 'loopscale-skills';
 import { runMigrations } from 'loopscale-skills/migrate';
 
-import { createApp } from './server/app.js';
-import { createDb, createPool } from './server/db.js';
-import { drainEmbeddingBacklog } from './server/embed/embed-backlog.js';
-import {
-  createEmbedEnqueuer,
-  createEmbedSkillHandler,
-  registerEmbedWorker,
-} from './server/embed/embed-worker.js';
+import { grantServiceRoles } from './server/db-roles.js';
+import { createPool } from './server/db.js';
 import { createJsonLogger } from './server/logger.js';
-import { selectEmbedder } from './server/providers/embedder-selection.js';
-import { setupGracefulDrain } from './server/queue/graceful-drain.js';
 import {
-  createQueue,
-  EMBED_SKILL_DLQ_QUEUE_NAME,
-  JOB_NAMES,
-  WEBHOOK_DELIVERY_DLQ_QUEUE_NAME,
-} from './server/queue/queue.js';
-import { createEmbeddingsStore } from './server/store/embeddings-store.js';
-import { registerWebhookWorker } from './server/webhooks/webhook-delivery-worker.js';
-import { startWebhookReconciler } from './server/webhooks/webhook-reconciler.js';
-import { createHttpWebhookSender } from './server/webhooks/webhook-sender.js';
-import { buildApiKeyVerifier, buildWebhookPipeline, buildWorkerHandlers } from './server/wiring.js';
-import { composeTerminalHooks, registerWorker } from './server/worker.js';
+  buildApi,
+  buildWorkerHealth,
+  type Drainable,
+  resolveProcessKind,
+  startHttp,
+  startWorkers,
+} from './server/processes.js';
+import { setupGracefulDrain } from './server/queue/graceful-drain.js';
+import { createQueue, createQueues } from './server/queue/queue.js';
+import { buildApiKeyVerifier } from './server/wiring.js';
 
 /**
  * Traduz o AMBIENTE nas opções de composição do app (M12 / M17 / M20).
@@ -83,148 +71,86 @@ export function resolveAppOptionsFromEnv(env: Record<string, string | undefined>
 }
 
 const SHUTDOWN_DEADLINE_MS = 30_000;
-const RECONCILER_INTERVAL_MS = 30_000;
 
 async function main(): Promise<void> {
   const logger = createJsonLogger();
-  const uri = process.env['LOOPSKILLS_PG_URI'];
+  const env = process.env;
+  // An argument wins over the variable, so one deployment can run every process of the image
+  // with the same environment.
+  const kind = resolveProcessKind(process.argv[2] ?? env['LOOPSKILLS_PROCESS']);
+  // The role that owns the schema is usually not the one that serves.
+  const ownerUri = kind === 'migrate' ? env['LOOPSKILLS_MIGRATE_PG_URI'] : undefined;
+  const uri = ownerUri !== undefined && ownerUri !== '' ? ownerUri : env['LOOPSKILLS_PG_URI'];
   if (uri === undefined || uri === '') {
     logger.error({}, 'LOOPSKILLS_PG_URI is required — refusing to start');
     process.exit(1);
     return;
   }
-  const port = Number(process.env['PORT'] ?? '8080');
+  const ownsSchema = kind === 'all' || kind === 'migrate';
+  const runsWorkers = kind === 'all' || kind === 'worker';
+  const port = Number(env['PORT'] ?? '8080');
 
-  // O logger VAI JUNTO — sem ele os ouvintes de erro dos dois pools são no-op silencioso.
-  //
-  // Eu construí a observabilidade no LT-039 e não a liguei aqui: `logger?.error(...)` com
-  // `logger` ausente não registra nada, então o processo sobrevivia ao restart do banco e
-  // NINGUÉM ficava sabendo que houve erro. Medido pelo validador: após dois restarts reais,
-  // zero linhas dos handlers em `docker logs`. Resiliência sem observabilidade é o defeito,
-  // não a solução — quem opera não descobre, e o incidente seguinte começa do zero.
+  // Both pools report the errors of their idle connections through this logger. Without it the
+  // process survives a database restart and nobody learns that there was one.
   const pool = createPool(uri, logger);
-  const queue = createQueue(uri, logger);
+  const queue = createQueue(uri, logger, { migrate: ownsSchema, supervise: runsWorkers });
 
-  // O schema da APLICAÇÃO vem antes de tudo — a imagem é autossuficiente.
-  //
-  // Sem este passo o serviço subia com ZERO tabelas contra um banco novo: `/v1/health`
-  // devolvia 200 (ele é estático de propósito — liveness dependente do banco deixaria uma
-  // queda de 30 s matar o container) enquanto `/v1/skills` devolvia 500. Um serviço
-  // "saudável" servindo erro em tudo é pior que um fora do ar: o painel o conta como frota
-  // completa. Observado no dev host em 2026-07-30, no primeiro deploy real.
-  //
-  // Vem ANTES de `queue.start()` pela mesma razão que ele vem antes de `serve()`: quem
-  // depende do schema não pode correr antes de o schema existir. `runMigrations` serializa
-  // réplicas concorrentes com advisory lock — migrar no boot é seguro com N réplicas.
-  await runMigrations(pool);
-  logger.info({}, 'schema aplicado');
-
-  // pg-boss MUST start before serve() — bootstraps its schema (pg-boss v10).
-  await queue.start();
-  await queue.createQueue(JOB_NAMES.CREATE_SKILL);
-  await queue.createQueue(JOB_NAMES.UPDATE_SKILL);
-  await queue.createQueue(JOB_NAMES.DELETE_SKILL);
-  await queue.createQueue(JOB_NAMES.WEBHOOK_DELIVERY);
-  await queue.createQueue(WEBHOOK_DELIVERY_DLQ_QUEUE_NAME);
-  await queue.createQueue(JOB_NAMES.EMBED_SKILL);
-  await queue.createQueue(EMBED_SKILL_DLQ_QUEUE_NAME);
-
-  // The repositories get the workspace-scoped view: each connection carries
-  // `app.workspace_id` from the request scope, which the fail-closed policies of
-  // migration 0016 read. Repository code is unchanged.
-  //
-  // `pool` stays raw for the three things that legitimately have no tenant:
-  // migrations, the job queue, and credential resolution — the last one being
-  // what DISCOVERS the workspace, so scoping it would be circular.
-  const db = createDb(tenantScopedPool(pool));
-  // FÁBRICA por inquilino, não instância fixa. Um store construído no boot obriga a
-  // escolher um workspace ali — e a única escolha possível era o legado, o que fazia o
-  // embedding de todo cliente real desaparecer em silêncio (nem job, nem log, nem erro).
-  const embeddingsStoreFor = (ws: string): ReturnType<typeof createEmbeddingsStore> =>
-    createEmbeddingsStore(db, ws);
-
-  // Select the embedding provider. Probe the dimension at boot ONLY for the
-  // deterministic stub (free, instant). For network providers a live boot probe
-  // would couple HTTP-API liveness to the embeddings API and spend a call on every
-  // restart — the per-embedding guard in the embed worker enforces the dimension
-  // there instead (fail-fast without crashlooping the whole server).
-  const embedder = selectEmbedder();
-  if (embedder.provider === 'stub') {
-    assertEmbeddingDim(await embedder.embed('boot dimension probe'));
+  // The schema comes before the queue and the queue before HTTP: a service that listens with no
+  // tables answers 200 on health and 500 on everything else. `api` and `worker` may connect as
+  // roles that cannot change the schema, so they expect a `migrate` run to have prepared it.
+  if (ownsSchema) {
+    await runMigrations(pool);
+    logger.info({}, 'schema applied');
   }
-  logger.info({ provider: embedder.provider, model: embedder.model }, 'embedder selected');
+  await queue.start();
+  if (ownsSchema) await createQueues(queue);
 
-  // onTerminal composes the webhook fan-out + the embed enqueue (ACTIVE only).
-  const webhooks = buildWebhookPipeline({ pool, queue, sender: createHttpWebhookSender(), logger });
-  const embedEnqueuer = createEmbedEnqueuer({ queue, embeddingsStoreFor, logger });
-  const handlers = buildWorkerHandlers(pool, logger, composeTerminalHooks(webhooks.onTerminal, embedEnqueuer));
-  await registerWorker({
-    queue,
-    createHandler: handlers.createHandler,
-    updateHandler: handlers.updateHandler,
-    deleteHandler: handlers.deleteHandler,
-  });
+  if (kind === 'migrate') {
+    const api = env['LOOPSKILLS_API_DB_ROLE'];
+    const worker = env['LOOPSKILLS_WORKER_DB_ROLE'];
+    await grantServiceRoles(pool, {
+      ...(api !== undefined && api !== '' ? { api } : {}),
+      ...(worker !== undefined && worker !== '' ? { worker } : {}),
+    });
+    await queue.stop();
+    await pool.end();
+    logger.info({ api_role: api ?? null, worker_role: worker ?? null }, 'migration finished');
+    return;
+  }
 
-  // Embed worker — generates + indexes the vector for the skill's current revision.
-  await registerEmbedWorker({
-    queue,
-    handler: createEmbedSkillHandler({ embeddingsStoreFor, embedder, logger }),
-    logger,
-  });
+  const deps = { pool, queue, logger };
+  const stopTasks: Drainable = runsWorkers ? await startWorkers(deps) : () => Promise.resolve();
 
-  // Revisions that lost their vector to #229. In the background: a long backlog must not
-  // delay the boot, and a failure here leaves the rows for the next start.
-  void drainEmbeddingBacklog({ db: createDb(pool), queue, logger }).catch((err: unknown) => {
-    logger.error(
-      { error: err instanceof Error ? err.message : String(err) },
-      'embedding backlog not enqueued — it is retried at the next start',
+  let stopHttp: Drainable;
+  if (kind === 'worker') {
+    stopHttp = startHttp(buildWorkerHealth(deps), port, logger, 'loopskills-worker listening');
+  } else {
+    const envOpts = resolveAppOptionsFromEnv(env);
+    logger.info(
+      {
+        auth_required: envOpts.authRequired,
+        rate_limit: envOpts.rateLimit !== undefined,
+        distribution: envOpts.distribution !== undefined,
+        platform_mint: envOpts.platformAdminKey !== undefined,
+      },
+      envOpts.authRequired
+        ? 'auth ON — credential required on every route except /v1/health and /v1/version'
+        : 'auth OFF (LOOPSKILLS_AUTH_REQUIRED != true) — the service must not be exposed like this',
     );
-  });
+    const { authRequired, ...options } = envOpts;
+    const app = buildApi(deps, {
+      ...options,
+      ...(authRequired ? { authVerifier: buildApiKeyVerifier(pool) } : {}),
+    });
+    stopHttp = startHttp(app, port, logger, 'loopskills-api listening');
+  }
 
-  // Webhook delivery worker + dead-letter consumer (SSRF-safe pinned egress).
-  await registerWebhookWorker({
-    queue,
-    deliveryHandler: webhooks.deliveryHandler,
-    dlqHandler: webhooks.dlqHandler,
-  });
-
-  // Reconciler — periodically recovers orphaned (un-enqueued) deliveries.
-  const stopReconciler = startWebhookReconciler(webhooks.reconciler, RECONCILER_INTERVAL_MS, logger);
-
-  // COMPOSITION ROOT — auth, rate limit e distribuição são OPCIONAIS em `createApp` e só
-  // montam quando passados. Nenhum era: quatro milestones escritos, testados e inalcançáveis.
-  const envOpts = resolveAppOptionsFromEnv(process.env);
-  const authVerifier = envOpts.authRequired ? buildApiKeyVerifier(pool) : undefined;
-  logger.info(
-    {
-      auth_required: envOpts.authRequired,
-      rate_limit: envOpts.rateLimit !== undefined,
-      distribution: envOpts.distribution !== undefined,
-      platform_mint: envOpts.platformAdminKey !== undefined,
-    },
-    envOpts.authRequired
-      ? 'auth ON — credential required on every route except /v1/health e /v1/version'
-      : 'auth OFF (LOOPSKILLS_AUTH_REQUIRED != true) — the service must not be exposed like this',
-  );
-
-  const app = createApp({
-    pool,
-    queue,
-    logger,
-    ...(authVerifier !== undefined ? { authVerifier } : {}),
-    ...(envOpts.rateLimit !== undefined ? { rateLimit: envOpts.rateLimit } : {}),
-    ...(envOpts.distribution !== undefined ? { distribution: envOpts.distribution } : {}),
-    ...(envOpts.platformAdminKey !== undefined ? { platformAdminKey: envOpts.platformAdminKey } : {}),
-  });
-  const server = serve({ fetch: app.fetch, port }, (info) => {
-    logger.info({ port: info.port }, 'loopskills-api listening');
-  });
-
-  // Drain order is non-negotiable: server.close → reconciler → queue.stop → pool.end.
+  // The order matters: stop accepting requests, then periodic work, then the queue, and the
+  // database last, because each of the others still uses it.
   setupGracefulDrain({
     drainables: [
-      () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }),
-      () => { stopReconciler(); return Promise.resolve(); },
+      stopHttp,
+      stopTasks,
       async () => { await queue.stop(); },
       async () => { await pool.end(); },
     ],

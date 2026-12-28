@@ -11,6 +11,7 @@ import { createApp } from '../../src/server/app.js';
 import { createDb } from '../../src/server/db.js';
 import { type Logger } from '../../src/server/logger.js';
 import { type AppEnv } from '../../src/server/principal-context.js';
+import { createPendingDeliveriesStore } from '../../src/server/store/pending-deliveries-store.js';
 import { createWebhookEndpointsStore } from '../../src/server/store/webhook-endpoints-store.js';
 import {
   createWebhookDeliveryHandler,
@@ -182,7 +183,7 @@ describeIntegration('trace_id propagation E2E (M9 T1.3 / gap #1)', () => {
     });
     await getPool().query("UPDATE webhook_deliveries SET create_time = now() - interval '5 minutes' WHERE id = 'whd_tr'");
 
-    const reconciler = createWebhookReconciler({ listWorkspaces: () => Promise.resolve([DEFAULT_WORKSPACE_ID]), endpointsStoreFor: () => store, queue: boss, logger: cap.logger });
+    const reconciler = createWebhookReconciler({ pending: createPendingDeliveriesStore(createDb(getPool())), endpointsStoreFor: () => store, queue: boss, logger: cap.logger });
     expect(await reconciler.runOnce()).toBe(1);
 
     // Same window as above: wait for the log line itself, not for the send.

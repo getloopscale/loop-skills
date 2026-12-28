@@ -16,6 +16,7 @@ import {
   MAX_SKILL_RETRY,
   type UpdateSkillJobData,
 } from './queue/queue.js';
+import { workBatches } from './queue/work-batches.js';
 import { type OperationsStore } from './store/operations-store.js';
 import { type SkillsStore } from './store/skills-store.js';
 
@@ -231,38 +232,22 @@ export interface RegisterWorkerDeps {
   readonly pollingIntervalSeconds?: number;
 }
 
-function retryCountOf(job: { retryCount?: number }): number {
-  return job.retryCount ?? 0;
-}
+/**
+ * Publishes handled at the same time by one replica. Each holds a package in memory, up to
+ * 35 MB, and one database connection.
+ */
+const OPERATION_BATCH_SIZE = 4;
 
 /** Register the create/update/delete consumers (pg-boss v10 batch arrays). */
 export async function registerWorker(deps: RegisterWorkerDeps): Promise<void> {
-  const pollingIntervalSeconds = deps.pollingIntervalSeconds ?? 1;
-  await deps.queue.work<CreateSkillJobData>(
-    JOB_NAMES.CREATE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.createHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
-  await deps.queue.work<UpdateSkillJobData>(
-    JOB_NAMES.UPDATE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.updateHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
-  await deps.queue.work<DeleteSkillJobData>(
-    JOB_NAMES.DELETE_SKILL,
-    { pollingIntervalSeconds, includeMetadata: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        await deps.deleteHandler(job.data, retryCountOf(job));
-      }
-    },
-  );
+  const options = {
+    pollingIntervalSeconds: deps.pollingIntervalSeconds ?? 1,
+    batchSize: OPERATION_BATCH_SIZE,
+    // Two updates of one skill must land in the order they were accepted.
+    orderKey: (data: { readonly workspaceId?: string; readonly skill_id: string }): string =>
+      `${jobWorkspace(data)}/${data.skill_id}`,
+  };
+  await workBatches<CreateSkillJobData>(deps.queue, JOB_NAMES.CREATE_SKILL, options, deps.createHandler);
+  await workBatches<UpdateSkillJobData>(deps.queue, JOB_NAMES.UPDATE_SKILL, options, deps.updateHandler);
+  await workBatches<DeleteSkillJobData>(deps.queue, JOB_NAMES.DELETE_SKILL, options, deps.deleteHandler);
 }

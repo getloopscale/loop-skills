@@ -32,6 +32,7 @@ import { registerVisibilityRoutes } from './handlers/visibility.js';
 import { registerWebhookEndpointRoutes } from './handlers/webhook-endpoints.js';
 import { createJsonLogger, type Logger } from './logger.js';
 import { createRateLimiter, type RateLimitConfig } from './middleware/rate-limit.js';
+import { createPgRequestCounter } from './middleware/request-counter.js';
 import { createObservabilityMiddleware, MetricsRegistry } from './observability/metrics.js';
 import { type AppEnv } from './principal-context.js';
 import { selectEmbedder } from './providers/embedder-selection.js';
@@ -125,6 +126,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   const db = createDb(opts.pool);
   const scopedPool = tenantScopedPool(opts.pool);
   const scopedDb = createDb(scopedPool);
+  const requestCounter = createPgRequestCounter(db);
   const logger = opts.logger ?? createJsonLogger();
 
   const app = new Hono<AppEnv>();
@@ -166,6 +168,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
     registerDistributionRoutes(app, {
       db,
       scopedDb,
+      counter: requestCounter,
       defaultQuota: opts.distribution.defaultQuota,
       windowMs: opts.distribution.windowMs,
       recordInstall: (e) => createAdoptionStore(scopedDb, e.workspaceId).record(e),
@@ -230,7 +233,7 @@ export function createApp(opts: CreateAppOptions): Hono<AppEnv> {
   app.use('*', workspaceScope());
 
   if (opts.rateLimit !== undefined) {
-    app.use('*', createRateLimiter({ config: opts.rateLimit }));
+    app.use('*', createRateLimiter({ config: opts.rateLimit, counter: requestCounter }));
   }
 
   // Rotas de PUBLICAÇÃO (M27) — canais e bundles. Depois do middleware de auth, porque o
@@ -377,7 +380,7 @@ function envMaxBodyBytes(): number {
  * readiness endpoint wants `unavailable` rather than a 500. What would be wrong is swallowing it
  * silently — the status body names which dependency failed, which is the whole point of `checks`.
  */
-async function reachable(probe: () => Promise<unknown>): Promise<'ok' | 'unavailable'> {
+export async function reachable(probe: () => Promise<unknown>): Promise<'ok' | 'unavailable'> {
   try {
     await probe();
     return 'ok';

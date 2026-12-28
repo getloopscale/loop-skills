@@ -53,7 +53,7 @@ oráculo para mapear a API. Backend de auth indisponível responde **503**, nunc
 | Scopes em **cadeia**, não planos | No `loopmem` a implicação é plana (`platform-admin ⊇ admin`). Aqui publicar pressupõe escrever e escrever pressupõe ler, porque quem publica uma skill necessariamente a lê de volta. | ADR 0007 |
 | Payload em `bytea`, sem object storage | Revisão e payload commitam na **mesma transação**. Com S3 seriam duas fases mais um coletor de órfãos, para um gargalo que a medição diz não existir (p90 ≤ 1.2 MB). | ADR 0005 |
 | Publicar governado por **scope**, não por papel | Exigir `admin` para publicar forçaria todo desenvolvedor a virar administrador — ganhando junto o direito de remover colegas. | ADR 0007 |
-| Rate limit **em memória**, sem Redis | Restrição de stack declarada no ROADMAP. Consequência assumida: com N réplicas o limite efetivo é N × limite. Contém abuso acidental; **não** é suficiente contra abuso deliberado, cujo lugar é a borda. | — (declarado no código) |
+| Rate limits and quotas counted in **PostgreSQL**, without Redis | One upsert per request on an unlogged table, so every replica applies the same limit. A client over its limit is refused from memory until the window ends, and costs the database nothing. | Migration 0021 |
 | Resolver de distribuição **não** escopado por workspace | Única exceção ao padrão de factory: quem apresenta o token é o cliente de um publisher que ainda não sabemos qual é. Descobrir o workspace é o *resultado* da resolução. | ADR 0005 § M20 |
 
 ## Operation completion
