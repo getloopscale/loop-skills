@@ -181,6 +181,21 @@ describeIntegration('API and workers as separate processes', () => {
     expect(download.redirected, 'the file comes from the bucket').toBe(true);
   });
 
+  it('the worker updates and deletes a skill with the rights of its role', async () => {
+    const [api, worker] = [await start('api', API_ROLE), await start('worker', WORKER_ROLE)];
+    const skill = `${api.url}/v1/skills/short-lived`;
+    await publish(api, 'short-lived');
+    await eventually('published', async () => (await fetch(skill)).status === 200, worker.output);
+
+    const update = await fetch(`${skill}?updateMask=description`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ description: 'changed' }),
+    });
+    expect(update.status).toBe(202);
+    expect((await fetch(skill, { method: 'DELETE' })).status).toBe(202);
+
+    await eventually('deleted', async () => (await fetch(skill)).status === 404, worker.output);
+  });
+
   it('the worker serves its health and no API', async () => {
     const worker = await start('worker', WORKER_ROLE);
 
