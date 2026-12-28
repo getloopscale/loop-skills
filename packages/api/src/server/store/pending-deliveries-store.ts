@@ -19,7 +19,7 @@ export interface PendingDeliveriesStore {
   runExclusively<T>(fn: () => Promise<T>): Promise<T | undefined>;
 }
 
-/** Arbitrary, and the same in every process that sweeps this database. */
+/** The same in every process that sweeps this database. The migrations hold 4_872_119 and 4_872_121. */
 const SWEEP_LOCK_ID = 4_872_120;
 
 /** `db` is the raw pool: the table spans workspaces and sits outside row-level security. */

@@ -62,6 +62,8 @@ export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promis
     if (roles.api !== undefined) {
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roles.api}`);
       await client.query(`REVOKE ALL ON public.embedding_backlog, public.archive_backlog FROM ${roles.api}`);
+      // Changing the salt would change every publisher id that clients have stored.
+      await client.query(`REVOKE INSERT, UPDATE, DELETE ON public.publisher_salt FROM ${roles.api}`);
       // It enqueues jobs and never consumes them.
       await client.query(`GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA pgboss TO ${roles.api}`);
     }

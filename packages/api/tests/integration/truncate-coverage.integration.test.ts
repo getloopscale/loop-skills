@@ -15,11 +15,12 @@ import { describeIntegration } from './_helpers/env.js';
 describeIntegration('infra de teste — truncateAll cobre TODA tabela do produto', () => {
   it('nenhuma tabela do schema fica de fora da limpeza', async () => {
     const pool = getPool();
+    // `publisher_salt` is configuration written by its migration, so no test empties it.
     // Semeia nada; apenas confirma que truncar não deixa linha em tabela alguma do produto.
     await truncateAll();
     const { rows } = await pool.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
-       WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+       WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'publisher_salt'
          AND table_name NOT LIKE '__drizzle%'`,
     );
     const naoLimpas: string[] = [];
