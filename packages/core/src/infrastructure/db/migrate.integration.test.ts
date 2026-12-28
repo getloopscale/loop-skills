@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runMigrations } from './migrate.js';
@@ -244,6 +244,68 @@ describeIntegration('runMigrations (schema autossuficiente na imagem)', () => {
       await p.end();
     }
   }, 60_000);
+
+  it('upgrades while replicas of 0.19.0 start and wait for its migration lock', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil(PREVIOUS_RELEASE);
+    const PREVIOUS_RELEASE_LOCK = 4_872_119;
+    let upgrading = true;
+    // 0.19.0 waits for the lock inside a statement, and an index build waits for that statement.
+    const oldReplica = async (): Promise<void> => {
+      while (upgrading) {
+        const boot = new Client({ connectionString: probeUri() });
+        await boot.connect();
+        await boot.query('SELECT pg_advisory_lock($1)', [PREVIOUS_RELEASE_LOCK]);
+        await boot.end();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+    try {
+      await runMigrations(p, folder);
+      const boots = Promise.all([oldReplica(), oldReplica()]);
+      const startedAt = Date.now();
+      await runMigrations(p).finally(() => { upgrading = false; });
+      await boots;
+      expect(Date.now() - startedAt).toBeLessThan(20_000);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await p.end();
+    }
+  }, 180_000);
+
+  it('a skill made private while the upgrade marks the public vectors does not stay marked', async () => {
+    await recreateProbeDb();
+    const p = new Pool({ connectionString: probeUri() });
+    const folder = migrationsUntil('0023');
+    try {
+      await runMigrations(p, folder);
+      await p.query(`
+        INSERT INTO skills (workspace_id, skill_id, name, description, latest_revision_id, visibility)
+          SELECT 'ws', 's' || n, 'n', 'd', 'r' || n, 'public' FROM generate_series(1, 400) n;
+        INSERT INTO skill_revisions (revision_id, workspace_id, skill_id, payload, content_hash, frontmatter)
+          SELECT latest_revision_id, workspace_id, skill_id, '\\x00', 'h', '{}' FROM skills;
+        INSERT INTO embeddings (id, workspace_id, revision_id, skill_id, provider, model, dimensions, vector)
+          SELECT skill_id, workspace_id, latest_revision_id, skill_id, 'stub', 'stub', 1536,
+                 (SELECT array_agg(random())::vector FROM generate_series(1, 1536) WHERE skill_id IS NOT NULL) FROM skills;
+      `);
+      const upgrade = runMigrations(p);
+      for (;;) {
+        const { rows } = await p.query("SELECT 1 FROM pg_trigger WHERE tgname = 'skills_mark_public_embeddings'");
+        if (rows.length > 0) break;
+      }
+      for (let n = 400; n > 200; n--) await p.query("UPDATE skills SET visibility = 'private' WHERE skill_id = $1", [`s${n}`]);
+      await upgrade;
+
+      const { rows } = await p.query<{ visibility: string; marked: boolean; n: number }>(`
+        SELECT s.visibility, e.in_public_catalog AS marked, count(*)::int AS n
+          FROM skills s JOIN embeddings e USING (workspace_id, skill_id) GROUP BY 1, 2 ORDER BY 1`);
+      expect(rows).toEqual([{ visibility: 'private', marked: false, n: 200 }, { visibility: 'public', marked: true, n: 200 }]);
+    } finally {
+      rmSync(folder, { recursive: true });
+      await p.end();
+    }
+  }, 120_000);
 
   it('drops the probe database after its pools end without terminating a closing session', async () => {
     // pg-pool resolves end() once its clients leave the pool, before their sockets close. A

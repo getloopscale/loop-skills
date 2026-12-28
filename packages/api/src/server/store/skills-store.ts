@@ -426,7 +426,8 @@ export function createSkillsStore(db: Db, workspaceId: string): SkillsStore {
         patch['description'] = fields.description;
       }
       await db.transaction(async (tx) => {
-        await tx.update(skills).set(patch).where(and(ws, eq(skills.skillId, skillId)));
+        const updated = await tx.update(skills).set(patch).where(and(ws, eq(skills.skillId, skillId), isNull(skills.deletedAt)));
+        if (updated.rowCount === 0) throw new NonRetriableOperationError('skill_deleted', `skill ${skillId} was deleted`);
         await refreshSearchText(tx, workspaceId, skillId);
       });
     },

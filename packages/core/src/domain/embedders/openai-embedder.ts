@@ -49,6 +49,8 @@ export interface OpenAIEmbedderOptions {
 const DEFAULT_MODEL = 'text-embedding-3-small';
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_INITIAL_BACKOFF_MS = 500;
+/** A slow answer is retried here. The SDK alone would wait 10 minutes, up to three times. */
+const REQUEST_LIMITS = { timeout: 30_000, maxRetries: 0 };
 const DEFAULT_MAX_INPUT_CHARS = 30_000; // ~7500 tokens, safely under 8191
 
 /**
@@ -109,16 +111,17 @@ async function loadDefaultClient(opts: OpenAIEmbedderOptions): Promise<OpenAIEmb
   if (opts.clientFactory !== undefined) {
     return opts.clientFactory(config);
   }
-  let OpenAI: new (o: { apiKey: string; baseURL?: string }) => OpenAIEmbeddingsClient;
+  interface Config { apiKey: string; baseURL?: string; timeout: number; maxRetries: number }
+  let OpenAI: new (o: Config) => OpenAIEmbeddingsClient;
   try {
     // Lazy import — `openai` is an optionalDependency.
     ({ default: OpenAI } = (await import('openai')) as unknown as {
-      default: new (o: { apiKey: string; baseURL?: string }) => OpenAIEmbeddingsClient;
+      default: new (o: Config) => OpenAIEmbeddingsClient;
     });
   } catch {
     throw new EmbedderError('the optional "openai" package is not installed', null, {});
   }
-  return new OpenAI(config);
+  return new OpenAI({ ...config, ...REQUEST_LIMITS });
 }
 
 /** Build an OpenAI `EmbeddingProvider`. Injected `client` skips the lazy SDK load. */

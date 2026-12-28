@@ -111,7 +111,7 @@ describeIntegration('pool: erro em cliente ocioso não derruba o processo (LT-03
     carrasco = new Pool({ connectionString: PG_URI, max: 1 });
     carrasco.on('error', () => undefined);
     await carrasco.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND (pid = $1 OR application_name = 'loopskills-api')",
+      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND (pid = $1 OR application_name = 'loopskills-api')",
       [pidApi],
     );
     await new Promise((r) => setTimeout(r, 800));

@@ -48,11 +48,11 @@ FOR EACH ROW WHEN (
 )
 EXECUTE FUNCTION public.mark_public_embeddings_of_skill();
 --> statement-breakpoint
--- The owner is bound by FORCE ROW LEVEL SECURITY, so it gets policies that only this session
--- satisfies, dropped at the end.
+-- The owner is bound by FORCE ROW LEVEL SECURITY, so it gets policies that are satisfied only
+-- inside the transactions below, dropped at the end.
 DROP POLICY IF EXISTS skills_migration_read ON public.skills;
 CREATE POLICY skills_migration_read ON public.skills
-  FOR SELECT TO CURRENT_USER
+  FOR ALL TO CURRENT_USER
   USING (current_setting('app.migration_reads_all', true) = 'on');
 --> statement-breakpoint
 DROP POLICY IF EXISTS embeddings_migration_write ON public.embeddings;
@@ -60,15 +60,30 @@ CREATE POLICY embeddings_migration_write ON public.embeddings
   FOR ALL TO CURRENT_USER
   USING (current_setting('app.migration_reads_all', true) = 'on');
 --> statement-breakpoint
-SELECT set_config('app.migration_reads_all', 'on', false);
---> statement-breakpoint
-UPDATE public.embeddings e
-   SET in_public_catalog = true
-  FROM public.skills s
- WHERE s.workspace_id = e.workspace_id AND s.skill_id = e.skill_id AND s.latest_revision_id = e.revision_id
-   AND s.visibility = 'public' AND s.deleted_at IS NULL AND NOT e.in_public_catalog;
---> statement-breakpoint
-SELECT set_config('app.migration_reads_all', '', false);
+-- One skill at a time, holding its row, so a change of visibility waits for the mark or is seen
+-- by it. The commit frees the row before the next one.
+DO $$
+DECLARE
+    published record;
+BEGIN
+    PERFORM set_config('app.migration_reads_all', 'on', true);
+    FOR published IN
+        SELECT workspace_id, skill_id FROM public.skills WHERE visibility = 'public' AND deleted_at IS NULL
+    LOOP
+        PERFORM set_config('app.migration_reads_all', 'on', true);
+        PERFORM 1 FROM public.skills s
+          WHERE s.workspace_id = published.workspace_id AND s.skill_id = published.skill_id
+            FOR SHARE;
+        UPDATE public.embeddings e
+           SET in_public_catalog = true
+          FROM public.skills s
+         WHERE s.workspace_id = published.workspace_id AND s.skill_id = published.skill_id
+           AND s.visibility = 'public' AND s.deleted_at IS NULL
+           AND e.workspace_id = s.workspace_id AND e.skill_id = s.skill_id AND e.revision_id = s.latest_revision_id
+           AND NOT e.in_public_catalog;
+        COMMIT;
+    END LOOP;
+END $$;
 --> statement-breakpoint
 DROP POLICY skills_migration_read ON public.skills;
 --> statement-breakpoint

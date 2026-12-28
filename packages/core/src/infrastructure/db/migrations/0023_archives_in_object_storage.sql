@@ -78,8 +78,8 @@ EXECUTE FUNCTION public.release_deleted_skill_archives();
 
 --> statement-breakpoint
 -- FORCE ROW LEVEL SECURITY hides every row from the owner that runs the copy. Lifting it would
--- lock the table for as long as the copy takes, so the owner gets a policy that only this
--- session satisfies, and it is dropped at the end.
+-- lock the table for as long as the copy takes, so the owner gets a policy that is satisfied
+-- only inside the transaction of the copy, and it is dropped at the end.
 DROP POLICY IF EXISTS skills_migration_read ON public.skills;
 CREATE POLICY skills_migration_read ON public.skills
   FOR SELECT TO CURRENT_USER
@@ -90,16 +90,16 @@ CREATE POLICY skill_revisions_migration_read ON public.skill_revisions
   FOR SELECT TO CURRENT_USER
   USING (current_setting('app.migration_reads_all', true) = 'on');
 --> statement-breakpoint
-SELECT set_config('app.migration_reads_all', 'on', false);
---> statement-breakpoint
-INSERT INTO public.archive_backlog (revision_id, workspace_id)
-SELECT r.revision_id, r.workspace_id
-  FROM public.skill_revisions r
-  JOIN public.skills s ON s.workspace_id = r.workspace_id AND s.skill_id = r.skill_id
- WHERE s.deleted_at IS NULL AND r.archive_key IS NULL
-ON CONFLICT DO NOTHING;
---> statement-breakpoint
-SELECT set_config('app.migration_reads_all', '', false);
+DO $$
+BEGIN
+    PERFORM set_config('app.migration_reads_all', 'on', true);
+    INSERT INTO public.archive_backlog (revision_id, workspace_id)
+    SELECT r.revision_id, r.workspace_id
+      FROM public.skill_revisions r
+      JOIN public.skills s ON s.workspace_id = r.workspace_id AND s.skill_id = r.skill_id
+     WHERE s.deleted_at IS NULL AND r.archive_key IS NULL
+    ON CONFLICT DO NOTHING;
+END $$;
 --> statement-breakpoint
 DROP POLICY skills_migration_read ON public.skills;
 --> statement-breakpoint
