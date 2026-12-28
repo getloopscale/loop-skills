@@ -7,6 +7,9 @@ export interface ServiceRoles {
   readonly worker?: string;
 }
 
+/** Any number no other advisory lock of the service uses. */
+const GRANT_LOCK_ID = 7_402_119;
+
 const ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** What the workers read and write. Credentials, members and bundles are left out. */
@@ -46,6 +49,9 @@ export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promis
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Replicas that start together all grant, and PostgreSQL fails the ones that change the same
+    // catalog row at the same time.
+    await client.query('SELECT pg_advisory_xact_lock($1)', [GRANT_LOCK_ID]);
     for (const role of named) {
       await client.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${role}`);
       await client.query(`GRANT USAGE ON SCHEMA public, pgboss TO ${role}`);

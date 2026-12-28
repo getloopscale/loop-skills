@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 
+import { grantServiceRoles } from '../../src/server/db-roles.js';
+
 import { closePool, getPool } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
 import { startStorage, type TestStorage } from './_helpers/storage.js';
@@ -146,6 +148,19 @@ describeIntegration('API and workers as separate processes', () => {
     await getPool().query(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
     for (const role of ROLES) await getPool().query(`DROP ROLE IF EXISTS ${role}`);
     await closePool();
+  });
+
+  it('replicas that start together all grant the roles', async () => {
+    const owner = new Pool({ connectionString: uriFor(OWNER_ROLE), max: 6 });
+    try {
+      for (let round = 0; round < 5; round++) {
+        await Promise.all(
+          Array.from({ length: 6 }, () => grantServiceRoles(owner, { api: API_ROLE, worker: WORKER_ROLE })),
+        );
+      }
+    } finally {
+      await owner.end();
+    }
   });
 
   it('the API answers with no worker, and the worker drains the queue with no API', async () => {
