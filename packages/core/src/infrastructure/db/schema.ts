@@ -167,6 +167,8 @@ export const skillRevisions = pgTable(
     skillId: text('skill_id').notNull(),
     payload: bytea('payload').notNull(),
     contentHash: text('content_hash').notNull(),
+    /** Key of the zip in the bucket (migration 0023). Null while it is only in `payload`. */
+    archiveKey: text('archive_key'),
     /** Versão semântica declarada no SKILL.md (M19). Nula nas revisões anteriores ao M19. */
     version: text('version'),
     frontmatter: jsonb('frontmatter').notNull(),
@@ -337,6 +339,23 @@ export const webhookPendingDeliveries = pgTable('webhook_pending_deliveries', {
   workspaceId: text('workspace_id').notNull(),
   createTime: timestamp('create_time', { withTimezone: true }).notNull(),
   enqueuedAt: timestamp('enqueued_at', { withTimezone: true }),
+});
+
+/**
+ * Every skill archive in the bucket (migration 0023). `delete_after` is null while a version
+ * uses the file; triggers maintain it. Outside row-level security.
+ */
+export const storedArchives = pgTable('stored_archives', {
+  objectKey: text('object_key').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  deleteAfter: timestamp('delete_after', { withTimezone: true }),
+  deleting: boolean('deleting').notNull().default(false),
+});
+
+/** Versions whose archive is not in the bucket yet (migration 0023). */
+export const archiveBacklog = pgTable('archive_backlog', {
+  revisionId: text('revision_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
 });
 
 /** Requests counted per principal or token in the current window (migration 0021). */

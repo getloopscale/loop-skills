@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 
 import { closePool, getPool } from './_helpers/db.js';
 import { describeIntegration, PG_URI } from './_helpers/env.js';
+import { startStorage, type TestStorage } from './_helpers/storage.js';
 import { buildZipBase64, skillMd } from './_helpers/zip.js';
 
 /**
@@ -56,6 +57,7 @@ interface Service {
 describeIntegration('API and workers as separate processes', () => {
   const running = new Set<Service>();
   let admin: Pool;
+  let bucket: TestStorage;
 
   const launch = (kind: string, uri: string, extra: Record<string, string>): { child: ChildProcess; output: () => string } => {
     let output = '';
@@ -69,7 +71,7 @@ describeIntegration('API and workers as separate processes', () => {
 
   const start = async (kind: 'api' | 'worker', role: string): Promise<Service> => {
     const port = await freePort();
-    const { child, output } = launch(kind, uriFor(role), { PORT: String(port) });
+    const { child, output } = launch(kind, uriFor(role), { PORT: String(port), ...bucket.env });
     const exited = once(child, 'exit') as Promise<[number | null]>;
     const service: Service = {
       url: `http://127.0.0.1:${port}`,
@@ -128,6 +130,7 @@ describeIntegration('API and workers as separate processes', () => {
       await getPool().query(`CREATE ROLE ${role} LOGIN PASSWORD '${PASSWORD}'`);
     }
     await getPool().query(`CREATE DATABASE ${DATABASE} OWNER ${OWNER_ROLE}`);
+    bucket = await startStorage('processes');
     admin = new Pool({ connectionString: uriFor() });
     await admin.query('CREATE EXTENSION IF NOT EXISTS vector');
     const { code, output } = await migrate({ LOOPSKILLS_API_DB_ROLE: API_ROLE, LOOPSKILLS_WORKER_DB_ROLE: WORKER_ROLE });
@@ -157,7 +160,10 @@ describeIntegration('API and workers as separate processes', () => {
     expect(await worker.stop(), worker.output()).toBe(0);
 
     const restarted = await start('api', API_ROLE);
-    expect((await fetch(`${restarted.url}/v1/skills/split-skill`)).status).toBe(200);
+    const skill = (await (await fetch(`${restarted.url}/v1/skills/split-skill`)).json()) as { latest_revision_id: string };
+    const download = await fetch(`${restarted.url}/v1/skills/split-skill/revisions/${skill.latest_revision_id}/payload`);
+    expect(download.status).toBe(200);
+    expect(download.redirected, 'the file comes from the bucket').toBe(true);
   });
 
   it('the worker serves its health and no API', async () => {
@@ -184,7 +190,9 @@ describeIntegration('API and workers as separate processes', () => {
     for (const table of ['api_keys', 'users', 'workspace_users', 'distribution_tokens']) {
       expect(await refused(WORKER_ROLE, `SELECT 1 FROM ${table}`), table).toBe(INSUFFICIENT_PRIVILEGE);
     }
-    expect(await refused(API_ROLE, 'SELECT 1 FROM embedding_backlog')).toBe(INSUFFICIENT_PRIVILEGE);
+    for (const table of ['embedding_backlog', 'archive_backlog']) {
+      expect(await refused(API_ROLE, `SELECT 1 FROM ${table}`), table).toBe(INSUFFICIENT_PRIVILEGE);
+    }
     expect(await refused(API_ROLE, 'DELETE FROM pgboss.job')).toBe(INSUFFICIENT_PRIVILEGE);
     expect(await refused(API_ROLE, 'ALTER TABLE skills DISABLE ROW LEVEL SECURITY')).toBe(INSUFFICIENT_PRIVILEGE);
     expect(await refused(API_ROLE, 'SELECT 1 FROM api_keys')).toBeUndefined();

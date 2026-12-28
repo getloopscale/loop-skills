@@ -94,7 +94,10 @@ export interface CreateSkillJobData {
   readonly execution?: string;
   readonly version?: string;
   readonly content_hash: string;
-  readonly payload_b64: string;
+  /** Key of the zip in the bucket. */
+  readonly archive_key?: string;
+  /** The zip itself, when no bucket is configured. */
+  readonly payload_b64?: string;
   readonly frontmatter: Record<string, unknown>;
   /** M3: SKILL.md text — embedding source persisted on the revision. */
   readonly skill_md: string;
@@ -120,6 +123,9 @@ export interface UpdateSkillJobData {
   readonly name?: string;
   readonly description?: string;
   readonly content_hash?: string;
+  /** Key of the zip in the bucket. */
+  readonly archive_key?: string;
+  /** The zip itself, when no bucket is configured. */
   readonly payload_b64?: string;
   readonly frontmatter?: Record<string, unknown>;
   /** M3: SKILL.md text — present when the payload (zippedFilesystem) changed. */

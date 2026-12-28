@@ -15,6 +15,8 @@ const WORKER_TABLES = [
   'skill_revisions',
   'embeddings',
   'embedding_backlog',
+  'stored_archives',
+  'archive_backlog',
   'operations',
   'webhook_endpoints',
   'webhook_deliveries',
@@ -50,7 +52,7 @@ export async function grantServiceRoles(pool: Pool, roles: ServiceRoles): Promis
     }
     if (roles.api !== undefined) {
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roles.api}`);
-      await client.query(`REVOKE ALL ON public.embedding_backlog FROM ${roles.api}`);
+      await client.query(`REVOKE ALL ON public.embedding_backlog, public.archive_backlog FROM ${roles.api}`);
       // It enqueues jobs and never consumes them.
       await client.query(`GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA pgboss TO ${roles.api}`);
     }

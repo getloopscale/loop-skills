@@ -7,6 +7,7 @@ import {
 } from 'loopscale-skills';
 import type PgBoss from 'pg-boss';
 
+import { type SkillArchives } from './archives/skill-archives.js';
 import { type Logger } from './logger.js';
 import { SkillAlreadyExistsError } from './persistence/pg-errors.js';
 import {
@@ -58,6 +59,8 @@ export interface WorkerDeps {
    */
   readonly skillsStoreFor: (workspaceId: string) => SkillsStore;
   readonly operationsStoreFor: (workspaceId: string) => OperationsStore;
+  /** The bucket of the skill archives. Absent, the zip comes in the job. */
+  readonly archives?: SkillArchives;
   readonly logger: Logger;
   readonly onTerminal?: OnOperationTerminal;
 }
@@ -149,6 +152,31 @@ async function runOperationJobInScope(
   }
 }
 
+/**
+ * The zip of a job and its key in the bucket. A job enqueued before the bucket was configured
+ * brings the zip itself, which is uploaded here.
+ *
+ * The zip is written to the database too until the release that drops the column, so the
+ * previous version can still serve every skill if this one is rolled back.
+ */
+async function archiveOf(
+  deps: WorkerDeps,
+  workspaceId: string,
+  data: { readonly archive_key?: string; readonly payload_b64?: string },
+  contentHash: string,
+): Promise<{ payload: Buffer; archiveKey?: string }> {
+  if (data.archive_key !== undefined) {
+    if (deps.archives === undefined) {
+      throw new Error('the job refers to a file in the bucket, and this worker has none configured (LOOPSKILLS_S3_BUCKET)');
+    }
+    return { payload: await deps.archives.read(data.archive_key, contentHash), archiveKey: data.archive_key };
+  }
+  if (data.payload_b64 === undefined) throw new NonRetriableOperationError('missing_archive', 'the job carries no skill archive');
+  const payload = Buffer.from(data.payload_b64, 'base64');
+  if (deps.archives === undefined) return { payload };
+  return { payload, archiveKey: await deps.archives.upload(workspaceId, payload, contentHash) };
+}
+
 export function createCreateSkillHandler(
   deps: WorkerDeps,
 ): (data: CreateSkillJobData, retryCount: number) => Promise<void> {
@@ -161,7 +189,7 @@ export function createCreateSkillHandler(
         ...(data.category !== undefined ? { category: data.category } : {}),
         ...(data.execution !== undefined ? { execution: data.execution } : {}),
         ...(data.version !== undefined ? { version: data.version } : {}),
-        payload: Buffer.from(data.payload_b64, 'base64'),
+        ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
         contentHash: data.content_hash,
         frontmatter: data.frontmatter,
         skillMd: data.skill_md,
@@ -190,12 +218,12 @@ export function createUpdateSkillHandler(
       // a fronteira aceitava e a revisão não mudava, sem erro em lugar nenhum.
       if (
         (data.mask.includes('zippedFilesystem') || data.mask.includes('skillMd')) &&
-        data.payload_b64 !== undefined &&
+        (data.archive_key !== undefined || data.payload_b64 !== undefined) &&
         data.content_hash !== undefined &&
         data.frontmatter !== undefined
       ) {
         await deps.skillsStoreFor(jobWorkspace(data)).addRevision(data.skill_id, {
-          payload: Buffer.from(data.payload_b64, 'base64'),
+          ...(await archiveOf(deps, jobWorkspace(data), data, data.content_hash)),
           contentHash: data.content_hash,
           frontmatter: data.frontmatter,
           skillMd: data.skill_md ?? '',

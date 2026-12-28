@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `LOOPSKILLS_PROCESS` runs the HTTP API and the queue workers as separate processes of the same image: `api`, `worker`, `migrate`, or `all`, the default, which keeps everything in one process. An argument of `server.js` selects the process too. `migrate` connects with `LOOPSKILLS_MIGRATE_PG_URI` when it is set, applies the migrations, creates the queues and grants `LOOPSKILLS_API_DB_ROLE` and `LOOPSKILLS_WORKER_DB_ROLE` the tables each process uses, then exits. It refuses a role that row-level security does not bind. (#224)
+- Skill archives can live in an S3 bucket, set with `LOOPSKILLS_S3_BUCKET`. The publish job then carries a reference to the file instead of the whole zip, and `GET /v1/skills/{id}/revisions/{revisionId}/payload` answers 302 with a signed address valid for 5 minutes. The worker copies the archives already published, and deleting a skill deletes its files. Without a bucket nothing changes. Archives are still written to the database as well, so this version can be rolled back.
 
 ### Changed
 
